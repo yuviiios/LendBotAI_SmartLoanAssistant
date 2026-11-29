@@ -1,4 +1,5 @@
 from app.agents.loan_graph import compile_workflow
+from app.services.access import principal
 from app.services.applications import open_application, save_decision
 from typing import Dict, Any
 from app.services.customer_directory import active_profile, find_customer, use_profile
@@ -71,7 +72,7 @@ class MasterAgent:
         phone: str = "", address: str = "",
     ) -> Dict[str, Any]:
 
-        inputs = dict(phone=phone, address=address, pan=pan.strip().upper(), loan_amount=loan_amount,
+        inputs = dict(owner_digest=principal.get(), phone=phone, address=address, pan=pan.strip().upper(), loan_amount=loan_amount,
                       tenure_months=tenure_months, monthly_income=monthly_income)
         if profile := active_profile.get():
             inputs["profile"] = profile.model_dump()

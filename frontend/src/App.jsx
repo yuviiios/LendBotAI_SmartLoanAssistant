@@ -22,6 +22,7 @@ function App() {
     return localStorage.getItem("lendbot-theme") || "light";
   });
   const revision = useRef(0);
+  const sending = useRef(false);
   const messagesEndRef = useRef(null);
 
   useEffect(() => {
@@ -34,35 +35,26 @@ function App() {
     if (feed) feed.scrollTop = feed.scrollHeight;
   }, [messages, isLoading]);
 
+  function restore(data) {
+    revision.current = data.revision;
+    setView(applicationView(data.state, data.decision));
+    setMessages(data.history.map(({ role, content }) => ({
+      role: role === "user" ? "user" : "bot", text: content,
+    })));
+    setPending(data.decision?.result?.status === "HOLD" ? data.decision : null);
+    setSanctionUrl(data.decision?.result?.document?.download_url || null);
+  }
+
   useEffect(() => {
     sessionStorage.setItem("lendbot-session", sessionId);
     const controller = new AbortController();
-    fetch(API_URL + "/api/chat/" + sessionId, { signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : Promise.reject()))
-      .then((data) => {
-        revision.current = data.revision;
-        const saved = JSON.parse(
-          sessionStorage.getItem("lendbot-view-" + sessionId) || "null",
-        );
-        setView(
-          data.decision?.result
-            ? applicationView({}, data.decision, saved || {})
-            : saved?.revision === data.revision
-              ? saved
-              : applicationView(),
-        );
-        setMessages(
-          data.history.map((msg) => ({
-            role: msg.role === "user" ? "user" : "bot",
-            text: msg.content,
-          })),
-        );
-        setPending(
-          data.decision?.result?.status === "HOLD" ? data.decision : null,
-        );
-        setSanctionUrl(data.decision?.result?.document?.download_url || null);
+    fetch(API_URL + "/api/chat/" + sessionId, { signal: controller.signal, credentials: "include" })
+      .then((response) => response.ok ? response.json() : Promise.reject())
+      .then((data) => { if (!controller.signal.aborted) restore(data); })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setMessages([{ role: "bot", text: "Could not restore this chat. Refresh to retry or start a new chat." }]);
       })
-      .catch(() => {})
       .finally(() => {
         if (!controller.signal.aborted) setIsLoading(false);
       });
@@ -80,7 +72,7 @@ function App() {
           "/api/applications/" +
           pending.application_id +
           "/salary-slip",
-        { method: "POST", body },
+        { method: "POST", credentials: "include", body },
       );
       const decision = await response.json();
       if (!response.ok)
@@ -93,7 +85,7 @@ function App() {
           role: "bot",
           text:
             result.status === "SANCTIONED"
-              ? "Your salary was verified. Approved for ₹" +
+              ? "Demo salary verified. Simulated approval for ₹" +
                 result.terms.loan_amount.toLocaleString("en-IN") +
                 " over " +
                 result.terms.tenure_months +
@@ -111,6 +103,7 @@ function App() {
         { role: "bot", text: error.message },
       ]);
     } finally {
+      sending.current = false;
       setIsLoading(false);
     }
   }
@@ -120,10 +113,11 @@ function App() {
   }
 
   async function sendMessage(message = input, profile = null) {
-    if (!message.trim() || isLoading) return;
+    if (!message.trim() || isLoading || sending.current) return;
+    sending.current = true;
 
     const userMessage = { role: "user", text: message };
-    if (!profile) setMessages((prev) => [...prev, userMessage]);
+
     setProfileError("");
     setInput("");
     setIsLoading(true);
@@ -131,6 +125,7 @@ function App() {
     try {
       const response = await fetch(`${API_URL}/api/chat`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           session_id: sessionId,
@@ -146,6 +141,10 @@ function App() {
       });
 
       const data = await response.json();
+      if (response.status === 409) {
+        const latest = await fetch(API_URL + "/api/chat/" + sessionId, { credentials: "include" });
+        if (latest.ok) restore(await latest.json());
+      }
       if (!response.ok)
         throw new Error(
           typeof data.detail === "string"
@@ -159,16 +158,12 @@ function App() {
 
       setMessages((prev) => [
         ...prev,
-        ...(profile ? [userMessage] : []),
+        { ...userMessage, text: data.user_message || "Message received" },
         { role: "bot", text: data.reply || "Something went wrong." },
       ]);
 
       const next = applicationView(data.state, data.state?.decision, view);
       setView(next);
-      sessionStorage.setItem(
-        "lendbot-view-" + sessionId,
-        JSON.stringify({ ...next, revision: data.revision }),
-      );
       setPending(
         data.state?.stage === "AWAITING_SALARY_SLIP"
           ? data.state.decision
@@ -181,6 +176,7 @@ function App() {
       if (profile) setProfileError(error.message);
       else setMessages((prev) => [...prev, { role: "bot", text: error.message }]);
     } finally {
+      sending.current = false;
       setIsLoading(false);
     }
   }
@@ -304,6 +300,12 @@ function App() {
                   <div>{msg.text.replace(/\*\*(.*?)\*\*/g, "$1")}</div>
                 </div>
               ))}
+              {view.review && !isLoading && (
+                <div className="starters" aria-label="Application actions">
+                  {(view.editing ? ["Keep current terms"] : ["Change tenure", "Compare options", "Confirm application"]).map(action =>
+                    <button key={action} onClick={() => sendMessage(action)}>{action}</button>)}
+                </div>
+              )}
               {isLoading && (
                 <p className="working" role="status">
                   Please wait…
@@ -368,7 +370,7 @@ function App() {
         </div>
         <footer>
           <span>LendBot AI</span>
-          <span>Personal lending workspace</span>
+          <span>Demo only · Simulated checks and approvals</span>
         </footer>
       </main>
     </>

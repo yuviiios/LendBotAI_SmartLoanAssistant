@@ -8,6 +8,7 @@ import redis
 from sqlalchemy import Column, Float, Integer, JSON, String, Table, select, update
 from sqlalchemy.exc import IntegrityError
 
+from app.services.access import principal, check_owner
 from app.services.applications import database, metadata
 
 chats = Table("loan_chats", metadata,
@@ -26,6 +27,8 @@ class SessionStore:
         with database().connect() as conn:
             row = conn.execute(select(chats).where(chats.c.id == session_id)).mappings().first()
         if row:
+            if row["revision"] or row["state"].get("owner_digest"):
+                check_owner(row["state"])
             return dict(row)
         state, history = {}, []
         if url := os.getenv("LEGACY_REDIS_URL"):
@@ -36,6 +39,9 @@ class SessionStore:
                 state, history = json.loads(old_state or "{}"), json.loads(old_history or "[]")
             finally:
                 client.close()
+        if state or history:
+            check_owner(state)
+        state["owner_digest"] = principal.get()
         return dict(id=session_id, state=state, history=history, revision=0, busy_until=0)
 
     def begin(self, session_id, expected_revision):

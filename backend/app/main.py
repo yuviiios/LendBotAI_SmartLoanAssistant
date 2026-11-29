@@ -4,7 +4,7 @@ load_dotenv()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+
 
 from app.api.loan_routes import router as loan_router
 from app.api.chat_routes import router as chat_router
@@ -23,6 +23,19 @@ if allowed_origin == "https://loan-chatbot-nine.vercel.app":
         "https://loan-chatbot-ow58uhaiw-yuviiios-projects.vercel.app",
     ])
 
+from app.services.access import browser_access
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+app.state.allowed_origins = allowed_origins
+app.middleware("http")(browser_access)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, exc):
+    return JSONResponse({"detail": "Check the format and range of the supplied fields."}, status_code=422)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -30,9 +43,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-os.makedirs("app/static/outputs", exist_ok=True)
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 app.include_router(document_router, prefix="/api")
 app.include_router(mock_router, prefix="/api")

@@ -17,6 +17,8 @@ export function applicationView(state = {}, decision = {}, previous = {}) {
           : previous.stage || 0;
   return {
     stage,
+    review: state.stage === "HUMAN_REVIEW",
+    editing: state.editing,
     closed,
     declined,
     approved,
@@ -31,10 +33,10 @@ export function applicationView(state = {}, decision = {}, previous = {}) {
             : "In progress",
     limit: result.preapproved_limit ?? (approved ? previous.limit : null),
     score: result.score ?? result.approved_score,
-    emi: result.emi ?? result.approved_emi,
+    emi: result.emi ?? result.approved_emi ?? state.estimated_emi,
     amount:
       result.terms?.loan_amount ?? result.loan_amount ?? state.loan_amount,
     tenure: result.terms?.tenure_months ?? result.tenure ?? state.tenure_months,
-    rate: result.terms?.interest_rate ?? result.annual_rate ?? 14,
+    rate: result.terms?.interest_rate ?? result.annual_rate ?? state.annual_rate ?? 14,
   };
 }

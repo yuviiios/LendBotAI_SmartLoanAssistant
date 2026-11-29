@@ -1,3 +1,5 @@
+from app.services.access import principal
+from app.services.privacy import redact, safe_history, public_state
 from time import perf_counter
 import asyncio
 from typing import Literal
@@ -31,11 +33,13 @@ def chat(req: ChatRequest):
     try:
         row, owner = sessions.begin(req.session_id, req.revision)
         state = row["state"]
-        if req.campaign and not state:
+        if req.campaign and row["revision"] == 0:
             state["campaign"] = req.campaign
         # Replaying a confirmed turn after a crash reopens the same application.
         state.setdefault("submission_key", str(uuid5(NAMESPACE_URL, f"{req.session_id}/{row['revision']}")))
-        history = row["history"] + [{"role": "user", "content": req.message}]
+        content = ("[contact detail supplied]" if state.get("stage") in ("COLLECT_PHONE", "COLLECT_ADDRESS")
+                   else redact(req.message, state))
+        history = safe_history(row["history"], state) + [{"role": "user", "content": content}]
         try:
             if req.profile:
                 if row["revision"] != 0:
@@ -49,19 +53,21 @@ def chat(req: ChatRequest):
         except Exception:
             sessions.finish(req.session_id, owner)
             raise
+        result["state"]["owner_digest"] = row["state"].get("owner_digest") or principal.get()
         history.append({"role": "assistant", "content": result["reply"]})
         revision = row["revision"] + 1
         sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)
         logger.info("chat_turn", stage=state.get("stage", "COLLECT_PAN"), campaign=state.get("campaign"),
                     elapsed_ms=round((perf_counter() - started) * 1000), revision=revision)
-        return dict(result, revision=revision)
+        return dict(result, state=public_state(result["state"]), user_message=content, revision=revision)
     except TurnConflict:
         raise HTTPException(409, "Another turn updated this chat. Refresh to see the latest reply.")
 
 
 @router.get("/chat/history/{session_id}")
 def get_chat_history(session_id: str):
-    return {"session_id": session_id, "messages": get_session_store().snapshot(session_id)["history"]}
+    row = get_session_store().snapshot(session_id)
+    return {"session_id": session_id, "messages": safe_history(row["history"], row["state"])}
 
 
 @router.get("/chat/{session_id}")
@@ -78,4 +84,9 @@ def restore_chat(session_id: str):
                          else latest["result"]["reason"])
                 history = history + [{"role": "assistant", "content": reply}]
             decision = latest
-    return {"history": history, "decision": decision, "revision": row["revision"]}
+    view = public_state(state)
+    if decision:
+        view["decision"] = decision
+        if decision.get("result", {}).get("status") not in ("HOLD", "CANCELLED"):
+            view["stage"] = "DONE"
+    return {"history": safe_history(history, state), "state": view, "decision": decision, "revision": row["revision"]}

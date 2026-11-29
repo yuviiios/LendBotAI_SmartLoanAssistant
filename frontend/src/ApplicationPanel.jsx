@@ -98,7 +98,7 @@ export default function ApplicationPanel({ view }) {
       </section>
       {(emi != null || score != null || approved) && (
         <section className="financial panel">
-          <h2>Decision summary</h2>
+          <h2>{view.review ? "Repayment estimate" : "Decision summary"}</h2>
           <dl>
             {approved && (
               <>

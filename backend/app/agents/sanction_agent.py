@@ -38,8 +38,8 @@ class SanctionAgent:
         pdf.setFont("Helvetica", 11)
         pdf.drawString(48, 728, f"Reference  {approval['sanction_id']}")
         pdf.drawString(48, 706, f"Issued  {approval['sanction_date'][:10]}")
-        pdf.drawString(48, 659, f"Dear {approval['customer_name']},")
-        pdf.drawString(48, 635, "Your personal loan has been approved on the following terms.")
+        pdf.drawString(48, 659, "Demo applicant")
+        pdf.drawString(48, 635, "Demo only. This simulated approval has no lending value.")
         terms = approval["terms"]
         for y, label, value in [
             (575, "Approved principal", f"INR {terms['loan_amount']:,.2f}"),

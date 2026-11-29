@@ -12,4 +12,6 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def temporary_database(tmp_path, monkeypatch):
+    from app.services.access import _counts
+    _counts.clear()
     monkeypatch.setenv("DATABASE_URL", "sqlite:///" + (tmp_path / "applications.db").as_posix())

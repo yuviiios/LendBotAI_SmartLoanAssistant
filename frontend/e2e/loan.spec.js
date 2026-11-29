@@ -78,3 +78,23 @@ test("low score rejection", async ({page}) => {
     address: "7 Model Street", expected: "below 700"});
   await expect(page.getByRole("link", {name: "Download Letter"})).toHaveCount(0);
 });
+
+test("changing tenure survives refresh and updates the progress panel", async ({ page }) => {
+  await page.goto("/");
+  await say(page, "Need 2 lakh", "PAN");
+  await say(page, "ABCDE1234F", "income");
+  await say(page, "23k", "36 months");
+  await say(page, "12 months", "Application Summary");
+  const before = await page.getByText("Monthly EMI", { exact: true }).locator("+ dd").innerText();
+  await say(page, "No", "change");
+  await say(page, "Tenure", "12 months");
+  await page.reload();
+  await say(page, "24", "Application Summary");
+  const emi = page.getByText("Monthly EMI", { exact: true }).locator("+ dd");
+  await expect(emi).not.toHaveText(before);
+  const revised = await emi.innerText();
+  await page.reload();
+  await expect(emi).toHaveText(revised);
+  await expect(page.getByRole("log")).not.toContainText("ABCDE1234F");
+  await expect(page.getByRole("button", { name: "Confirm application" })).toBeVisible();
+});
