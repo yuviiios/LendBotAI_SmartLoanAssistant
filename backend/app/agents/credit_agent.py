@@ -11,6 +11,11 @@ class CreditAgent:
         return await self.credit_score_service.get_score(pan)
 
     def calculate_emi(self, loan_amount: float, roi: float, tenure_months: int) -> float:
+        from math import isfinite
+        if not isfinite(loan_amount) or loan_amount <= 0 or not isfinite(roi) or not 0 <= roi <= 100:
+            raise ValueError("Enter a positive principal and an annual percentage rate from 0 to 100.")
+        if not isinstance(tenure_months, int) or not 1 <= tenure_months <= 600:
+            raise ValueError("Enter a term from 1 to 600 whole months.")
         principal = Decimal(str(loan_amount))
         rate = Decimal(str(roi)) / 1200
         instalment = principal / tenure_months if not rate else (

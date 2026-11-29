@@ -9,30 +9,17 @@ from app.core.logger import StructuredLogger
 
 logger = StructuredLogger("ChatAgent")
 
-SYSTEM_PROMPT = """
-You are a virtual sales officer for a personal loan chatbot.
-
-Rules:
-- Be polite and concise
-- Never approve or reject loans yourself
-- Explain backend decisions clearly
-- NEVER change numbers or facts — keep all amounts, rates, and EMI values exactly as given
-- Keep responses short — 1 to 2 sentences max
-"""
-
-CONTEXT_AWARE_PROMPT = """
-You are a virtual sales officer for a personal loan chatbot.
-
-Here is the conversation so far:
-{history}
-
-Rules:
-- Be polite and concise
-- NEVER change numbers or facts
-- Keep responses short — 1 to 2 sentences max
-- Use conversation context to understand follow-up questions and references
-- If the user refers to something said earlier, use the history to understand what they mean
-"""
+FIELDS = {
+    "pan": ("COLLECT_PAN", "What is your demo PAN?"),
+    "monthly_income": ("COLLECT_INCOME", "What is your monthly income?"),
+    "loan_amount": ("COLLECT_LOAN", "How much would you like to borrow?"),
+    "tenure_months": ("COLLECT_TENURE", "Which tenure would you like, in months?"),
+}
+ALIASES = {"pan": "pan", "income": "monthly_income", "salary": "monthly_income",
+           "loan amount": "loan_amount", "amount": "loan_amount", "tenure": "tenure_months",
+           "duration": "tenure_months", "tenur": "tenure_months"}
+EDIT_PROMPT = "What would you like to change — PAN, income, loan amount, or tenure?"
+CONFIRM = re.compile(r"(yes|yep|yeah|haan|ok|okay|sure|confirm(?: application)?|proceed)( please)?[.!]?", re.I)
 
 
 class ChatAgent:
@@ -42,76 +29,38 @@ class ChatAgent:
         self.intent_classifier = IntentClassifier()
         self.entity_extractor = EntityExtractor()
 
-    # -----------------------------
-    # LLM rephrasing (context-aware)
-    # -----------------------------
-    def _llm_rephrase(self, base_reply: str, history: List[Dict] = None) -> str:
+    def _answer_question(self, message, history):
+        product = self.master_agent.get_product_info()["products"][0]
+        answers = {"rate": f"The demo annual rate is {product['interest_rate']}.",
+                   "fees": f"The processing fee is {product['processing_fee']} of principal.",
+                   "emi": "EMI is the monthly payment covering interest and principal.",
+                   "prepayment": product["prepayment"]}
+        for topic, pattern in {"rate": "interest|rate", "fees": "fee|charge",
+                               "emi": "emi|instalment", "prepayment": "prepay"}.items():
+            if re.search(pattern, message, re.I):
+                return answers[topic]
+        # Model may select an explanation, never supply financial facts or change state.
         try:
-            if history and len(history) > 2:
-                history_text = self._format_history(history[-6:])
-                prompt = CONTEXT_AWARE_PROMPT.format(history=history_text)
-            else:
-                prompt = SYSTEM_PROMPT
-
-            return self.llm_service.chat(
-                system_prompt=prompt,
-                user_message=(
-                    f"Rephrase this message naturally and politely. "
-                    f"Do NOT change any facts, numbers, or instructions: {base_reply}"
-                ),
-            )
+            import json
+            answer = json.loads(self.llm_service.chat(
+                system_prompt='Return JSON with topic (rate, fees, emi, prepayment) and confidence from 0 to 1.',
+                user_message=" ".join(word for word in re.findall(r"[a-z]+", message.lower())
+                                      if word in {"payment", "monthly", "cost", "borrow", "early", "repay",
+                                                  "interest", "fee", "emi", "charges", "installment", "penalty"})))
+            if 0.8 <= float(answer["confidence"]) <= 1:
+                return answers[answer["topic"]]
         except Exception:
-            return base_reply
+            pass
+        return "I can explain interest rates, fees, EMI or prepayment. Which would help?"
 
-    def _answer_question(self, message: str, history: List[Dict] = None) -> str:
-        product_details = ""
-        try:
-            product_info = self.master_agent.get_product_info()
-            products = product_info.get("products", [])
-            product_details = ""
-            if products:
-                p = products[0]
-                product_details = (
-                    f"Product: {p['name']}. "
-                    f"Amount: {p['amount_range']}. "
-                    f"Tenure: {p['tenure_range']}. "
-                    f"Interest: {p['interest_rate']}. "
-                    f"Processing fee: {p['processing_fee']}. "
-                    f"Prepayment: {p['prepayment']}."
-                )
-
-            if history and len(history) > 2:
-                history_text = self._format_history(history[-8:])
-                system = (
-                    CONTEXT_AWARE_PROMPT.format(history=history_text)
-                    + f"\nAnswer the user's question about our loan products. {product_details}"
-                )
-            else:
-                system = (
-                    SYSTEM_PROMPT + f"\nAnswer the user's question about our loan products. {product_details}"
-                )
-
-            return self.llm_service.chat(
-                system_prompt=system,
-                user_message=message,
-            )
-        except Exception:
-            return product_details or "Our personal loans offer up to 20 lakhs at 14% interest for 6-60 months."
-
-    def _format_history(self, history: List[Dict]) -> str:
-        lines = []
-        for msg in history:
-            prefix = "User" if msg["role"] == "user" else "Assistant"
-            lines.append(f"{prefix}: {msg['content']}")
-        return "\n".join(lines)
-
-    # -----------------------------
-    # Main handler
-    # -----------------------------
     async def handle_message(
         self, message: str, state: Dict[str, Any], history: List[Dict] = None
     ) -> Dict[str, Any]:
-        state = state or {}
+        state = state if state is not None else {}
+        state.setdefault("stage", "COLLECT_PAN")
+        for old, field in (("requested_amount", "loan_amount"), ("requested_tenure", "tenure_months")):
+            if old in state:
+                state.setdefault(field, state.pop(old))
         history = history or []
         stage = state.get("stage", "COLLECT_PAN")
 
@@ -153,6 +102,10 @@ class ChatAgent:
             state.clear()
             state["stage"] = "CANCELLED"
             return {"reply": "Your application is closed. You can start a new chat whenever you wish.", "state": state}
+        if stage == "CANCELLED" and message.strip().lower() in ("apply", "new application", "start again", "start new application"):
+            state.clear()
+            state["submission_key"] = str(uuid4())
+            return await self.handle_message("hello", state, [])
         if stage == "CANCELLED":
             return {"reply": "This application is closed. Select New Chat to start again.", "state": state}
 
@@ -170,65 +123,18 @@ class ChatAgent:
             state.update(address=message.strip(), stage="PROCESSING")
             return await self.handle_message("", state, history)
 
-        if stage == "COLLECT_PAN" and not entities.pan and intent != Intent.ASK_QUESTION:
-            if not message.strip() or intent == Intent.GREETING:
-                context = state.get("campaign") or "personal loan"
-                return {"reply": f"Welcome! What would you like to fund with your {context} offer, and how much do you need? You can also start with your demo PAN.", "state": state}
-            # A monthly-payment target is a separate monetary field from principal.
-            budget = re.search(r"(?:emi|monthly payment|monthly instalment)\s*(?:under|below|of|around|up to)?\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\b", message, re.I)
-            if budget:
-                state["target_emi"] = float(budget[1].replace(",", "")) * (1000 if budget[2] else 1)
-                entities = self.entity_extractor.extract(message[:budget.start()] + message[budget.end():])
-            state["purpose"] = message[:200]
-            if entities.amount and self.master_agent.validate_loan_params(entities.amount, 24)["status"] == "VALID":
-                state["requested_amount"] = entities.amount
-            if entities.tenure_months and 6 <= entities.tenure_months <= 60:
-                state["requested_tenure"] = entities.tenure_months
-            return {"reply": "I can compare repayment options for you. What is your demo PAN?", "state": state}
+        if stage in {value[0] for value in FIELDS.values()} | {"HUMAN_REVIEW"}:
+            return await self._draft(message, state, intent, history)
 
-        if stage in ("HUMAN_REVIEW", "COLLECT_TENURE") and entities.tenure_months and "what if" in message.lower():
-            return {"reply": self._quote(state["loan_amount"], entities.tenure_months) +
-                    " To select it, say 'change to that tenure' with the number of months.", "state": state}
-
-        if intent == Intent.FRUSTRATED:
-            base = (
-                "I understand this might be frustrating. "
-                "I'm here to help you get your loan processed as quickly as possible. "
-                "Let's continue where we left off."
-            )
-            return {"reply": self._llm_rephrase(base, history), "state": state}
-
-        if intent == Intent.ASK_QUESTION:
-            if "SALES" not in agents_consulted:
-                agents_consulted.append("SALES")
-                state["agents_consulted"] = agents_consulted
-            reply = self._answer_question(message, history)
-            prompts = {"COLLECT_INCOME": "What is your monthly income?", "COLLECT_TENURE": "Which tenure would you like?",
-                       "COLLECT_PHONE": "What phone is registered on the profile?", "COLLECT_ADDRESS": "What is the registered address?",
-                       "HUMAN_REVIEW": "Would you like to confirm the terms or change them?"}
-            return {"reply": reply + " " + prompts.get(stage, ""), "state": state}
-
-        if stage == "AWAITING_SALARY_SLIP" and intent != Intent.MODIFY:
+        if stage == "AWAITING_SALARY_SLIP":
             decision = state["decision"]
-            return {"reply": decision["result"]["reason"], "state": state, "decision": decision}
+            return {"reply": decision["result"]["reason"] + " Cancel this application to change submitted terms.",
+                    "state": state, "decision": decision}
 
-        if intent == Intent.OUT_OF_SCOPE and not entities.raw_matches and message.strip():
-            base = (
-                "I can only help with personal loan applications. "
-                "Would you like to apply for a loan? Please share your PAN card number to begin."
-            )
-            return {"reply": self._llm_rephrase(base, history), "state": state}
-
-        if intent == Intent.MODIFY and stage != "DONE":
-            state.pop("submission_key", None)
-            if stage == "AWAITING_SALARY_SLIP":
-                from app.services.applications import cancel_pending
-                if old_id := state.pop("application_id", None):
-                    cancel_pending(old_id)
-                state.pop("decision", None)
-                state.pop("human_confirmed", None)
-                state["stage"] = "HUMAN_REVIEW"
-            return self._handle_modify(message, state, entities, history)
+        if stage in ("COLLECT_ADDRESS", "COLLECT_PHONE"):
+            return {"reply": self._answer_question(message, history) + " " +
+                    ("What is the registered address?" if stage == "COLLECT_ADDRESS" else "What is the registered phone?"),
+                    "state": state}
 
         # =====================================================
         # DONE — render final decision
@@ -240,7 +146,7 @@ class ChatAgent:
             if decision.get("stage") == "SANCTION" and result.get("status") == "SANCTIONED":
                 sanction_id = result.get("sanction_id")
                 reply = (
-                    f"Congratulations! Your loan has been approved.\n\n"
+                    f"Demo only: your simulated loan was approved.\n\n"
                     f"Loan Amount: ₹{state['loan_amount']:,}\n"
                     f"Tenure: {state.get('tenure_months', 24)} months\n"
                     f"Interest Rate: 14%\n"
@@ -262,140 +168,6 @@ class ChatAgent:
                 f"Agents involved: {', '.join(state.get('agents_consulted', []))}"
             )
             return {"reply": reply, "state": state, "decision": decision}
-
-        # =====================================================
-        # STAGE 1: COLLECT PAN — KYC Agent validates format
-        # =====================================================
-        if stage == "COLLECT_PAN":
-            pan = entities.pan
-            if pan:
-                # KYC Agent validates PAN format in real-time
-                pan_check = self.master_agent.validate_pan(pan)
-                if pan_check["status"] == "INVALID":
-                    reply = f"⚠️ {pan_check['reason']}"
-                    return {"reply": reply, "state": state}
-
-                state["pan"] = pan_check["pan"]
-                state["stage"] = "COLLECT_INCOME"
-                if "KYC" not in agents_consulted:
-                    agents_consulted.append("KYC")
-                state["agents_consulted"] = agents_consulted
-                base = "Thanks. What is your monthly income?"
-            else:
-                base = "Please provide your PAN card number. It should be in the format ABCDE1234F."
-
-            return {"reply": self._llm_rephrase(base, history), "state": state}
-
-        # =====================================================
-        # STAGE 2: COLLECT INCOME — Sales Agent context
-        # =====================================================
-        if stage == "COLLECT_INCOME":
-            income = entities.income or entities.amount
-            if income:
-                state["monthly_income"] = income
-                if state.get("requested_amount"):
-                    state["stage"] = "COLLECT_LOAN"
-                    return await self.handle_message(str(state.pop("requested_amount")), state, history)
-                state["stage"] = "COLLECT_LOAN"
-                if "SALES" not in agents_consulted:
-                    agents_consulted.append("SALES")
-                state["agents_consulted"] = agents_consulted
-                reply = f"Got it, monthly income is ₹{income:,.0f}. How much loan amount are you looking for?"
-            else:
-                reply = self._llm_rephrase(
-                    "I could not read your income. Please enter it as a number, for example 50000 or 5 lakhs.",
-                    history,
-                )
-
-            return {"reply": reply, "state": state}
-
-        # =====================================================
-        # STAGE 3: COLLECT LOAN AMOUNT — Sales Agent validates
-        # =====================================================
-        if stage == "COLLECT_LOAN":
-            loan = entities.amount or entities.income
-            if loan:
-                # Sales Agent validates loan parameters early
-                param_check = self.master_agent.validate_loan_params(loan, 24)
-                if param_check["status"] == "INVALID":
-                    reasons = "; ".join(param_check["reasons"])
-                    reply = f"⚠️ {reasons}. Please enter a valid loan amount."
-                    return {"reply": reply, "state": state}
-
-                state["loan_amount"] = loan
-                state["stage"] = "COLLECT_TENURE"
-                if "SALES" not in agents_consulted:
-                    agents_consulted.append("SALES")
-                state["agents_consulted"] = agents_consulted
-                if state.get("requested_tenure"):
-                    return await self.handle_message(f"{state.pop('requested_tenure')} months", state, history)
-                target = state.get("target_emi")
-                recommendation = ""
-                if target:
-                    affordable = next((n for n in range(6, 61)
-                                       if self.master_agent.credit_agent.calculate_emi(loan, 14, n) <= target), None)
-                    recommendation = ("\nShortest option within your monthly target: " + self._quote(loan, affordable)
-                                      if affordable else "\nEven 60 months exceeds your target. You can reduce the amount.")
-                reply = (self._quote(loan, 24) + "\n" + self._quote(loan, 36) + recommendation +
-                         "\nWhich tenure works for you? You can choose 6 to 60 months.")
-            else:
-                reply = self._llm_rephrase(
-                    "Please tell me the loan amount you need, for example 3 lakhs or 300000.",
-                    history,
-                )
-
-            return {"reply": reply, "state": state}
-
-        # =====================================================
-        # STAGE 4: COLLECT TENURE — Sales Agent validates
-        # =====================================================
-        if stage == "COLLECT_TENURE":
-            tenure = entities.tenure_months
-            if tenure:
-                # Sales Agent validates tenure
-                param_check = self.master_agent.validate_loan_params(
-                    state.get("loan_amount", 100000), tenure
-                )
-                if param_check["status"] == "INVALID":
-                    reasons = "; ".join(param_check["reasons"])
-                    reply = f"⚠️ {reasons}. Please enter a valid tenure."
-                    return {"reply": reply, "state": state}
-
-                state["tenure_months"] = tenure
-                state["stage"] = "HUMAN_REVIEW"
-            else:
-                plain_num = entities.amount or entities.income
-                if plain_num and 6 <= plain_num <= 60:
-                    state["tenure_months"] = int(plain_num)
-                    state["stage"] = "HUMAN_REVIEW"
-                else:
-                    base = "Please specify the loan tenure — for example '24 months' or '2 years'. We offer 6 to 60 months."
-                    return {"reply": self._llm_rephrase(base, history), "state": state}
-
-            if "SALES" not in agents_consulted:
-                agents_consulted.append("SALES")
-            state["agents_consulted"] = agents_consulted
-            return self._show_review_summary(state, history)
-
-        # =====================================================
-        # STAGE 5: HUMAN-IN-THE-LOOP REVIEW
-        # =====================================================
-        if stage == "HUMAN_REVIEW":
-            if intent == Intent.CONFIRM or entities.confirmation is True:
-                state["stage"] = "PROCESSING"
-                state["human_confirmed"] = True
-                if not state.get("phone") or not state.get("address"):
-                    state["stage"] = "COLLECT_PHONE"
-                    return {"reply": "To verify your identity, what phone is registered on your demo CRM profile?", "state": state}
-                stage = "PROCESSING"
-            elif intent == Intent.DENY or entities.confirmation is False:
-                state.pop("human_confirmed", None)
-                base = "No problem. What would you like to change — PAN, income, loan amount, or tenure?"
-                return {"reply": self._llm_rephrase(base, history), "state": state}
-            elif intent == Intent.MODIFY:
-                return self._handle_modify(message, state, entities, history)
-            else:
-                return self._show_review_summary(state, history)
 
         # =====================================================
         # STAGE 6: PROCESSING — Agents collaborate sequentially
@@ -434,104 +206,146 @@ class ChatAgent:
         # =====================================================
         # FALLBACK
         # =====================================================
-        base = "Let me know if there is anything else I can help you with."
-        return {"reply": self._llm_rephrase(base, history), "state": state}
+        return {"reply": "I could not restore that step. Your details are saved.", "state": state}
 
-    # -----------------------------
-    # Human-in-the-loop summary
-    # -----------------------------
-    def _quote(self, amount, months):
-        if not 6 <= months <= 60:
-            return "Available tenures are 6 to 60 months."
-        emi = self.master_agent.credit_agent.calculate_emi(amount, 14, months)
-        return f"{months} months at 14%: EMI ₹{emi:,.2f}, total instalments ₹{emi * months:,.2f} before fees."
+    def _quote(self, amount, months, income=None):
+        rules = self.master_agent.sales_agent.supported_products["personal_loan"]
+        rate = rules["interest_rate"]
+        emi = self.master_agent.credit_agent.calculate_emi(amount, rate, months)
+        total = round(emi * months, 2)
+        line = (f"{months} months at {rate}% p.a.: estimated EMI ₹{emi:,.2f}, "
+                f"total instalments ₹{total:,.2f}, including ₹{total-amount:,.2f} interest before fees.")
+        if income:
+            ratio = emi / income
+            line += f" EMI uses {ratio:.1%} of your stated income."
+            if ratio > 0.5:
+                line += " This may leave too little for other expenses."
+        return line
 
-    def _show_review_summary(self, state: Dict[str, Any], history: List[Dict]) -> Dict[str, Any]:
-        pan = state.get("pan", "N/A")
-        income = state.get("monthly_income", 0)
-        loan = state.get("loan_amount", 0)
-        tenure = state.get("tenure_months", 24)
+    def _show_review_summary(self, state, history):
+        amount, months = state["loan_amount"], state["tenure_months"]
+        rate = self.master_agent.sales_agent.supported_products["personal_loan"]["interest_rate"]
+        state["estimated_emi"] = self.master_agent.credit_agent.calculate_emi(amount, rate, months)
+        state["annual_rate"] = rate
+        pan = state["pan"]
+        return {"reply": (
+            f"Application Summary — Please Review\nPAN: {pan[:2]}*******{pan[-1]}\n"
+            f"Monthly income: ₹{state['monthly_income']:,.0f}\nLoan amount: ₹{amount:,.0f}\n"
+            + self._quote(amount, months, state["monthly_income"]) + "\n" + self._fees(amount)
+            + "\nConfirm these terms with ‘yes’, or say what you would like to change."), "state": state}
 
-        masked_pan = f"{pan[:2]}{'*' * 7}{pan[-1]}" if len(pan) == 10 else pan
+    def _fees(self, amount):
+        rules = self.master_agent.sales_agent.supported_products["personal_loan"]
+        return (f"Estimated processing fee {rules['processing_fee']} "
+                f"(₹{amount*rules['fee_min_pct']/100:,.2f}–₹{amount*rules['fee_max_pct']/100:,.2f}).")
 
-        summary = (
-            f"📋 **Application Summary — Please Review**\n\n"
-            f"PAN: {masked_pan}\n"
-            f"Monthly Income: ₹{income:,.0f}\n"
-            f"Loan Amount: ₹{loan:,.0f}\n"
-            f"Tenure: {tenure} months\n"
-            f"Interest Rate: 14% p.a.\n\n"
-            f"⚠️ Please confirm the above details are correct.\n"
-            f"Type **'yes'** to submit your application or **'no'** to make changes."
-        )
+    async def _draft(self, message, state, intent, history):
+        def respond(reply):
+            return {"reply": reply, "state": state}
 
-        return {"reply": summary, "state": state}
-
-    # -----------------------------
-    # Modification handler
-    # -----------------------------
-    def _handle_modify(
-        self, message: str, state: Dict[str, Any], entities: ExtractedEntities, history: List[Dict]
-    ) -> Dict[str, Any]:
-        if entities.pan:
+        stage = state["stage"]
+        pending = state.get("editing")
+        context = FIELDS[pending][0] if pending in FIELDS else stage
+        words = message.strip().lower().rstrip(".!")
+        field = ALIASES.get(re.sub(r"^(?:change|edit|update) (?:my |the )?", "", words))
+        question = "?" in words or "compare" in words or words.startswith(("what if", "compare", "can i afford"))
+        budget = re.search(r"(?:emi|monthly payment|monthly instalment)\s*(?:under|below|of|around|up to)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\b", words)
+        terms = message
+        if budget:
+            terms = words[:budget.start()] + words[budget.end():]
+        e = self.entity_extractor.extract(terms, context.lower())
+        updates = {k: v for k, v in dict(pan=e.pan, monthly_income=e.income, loan_amount=e.amount,
+                                         tenure_months=e.tenure_months).items() if v is not None}
+        if e.raw_matches.get("ambiguous"):
+            return respond("I heard two values for the same field. Which one should I use?")
+        if question or (intent == Intent.ASK_QUESTION and not field and not updates):
+            amount = updates.get("loan_amount", state.get("loan_amount") or state.get("consultation", {}).get("loan_amount"))
+            income = updates.get("monthly_income", state.get("monthly_income") or state.get("consultation", {}).get("monthly_income"))
+            if amount and re.search(r"afford|repay|compare|what if|emi", words):
+                choices = [e.tenure_months] if e.tenure_months is not None else [24, 36]
+                for n in choices:
+                    check = self.master_agent.validate_loan_params(amount, n)
+                    if check["status"] == "INVALID":
+                        return respond(" ".join(check["reasons"]))
+                if stage == "COLLECT_PAN" and not state.get("pan"):
+                    state["consultation"] = {"loan_amount": amount, "monthly_income": income}
+                return respond("\n".join(self._quote(amount, n, income) for n in choices) +
+                               "\n" + self._fees(amount) + " These are demo estimates. Say apply to use these terms."
+                               if stage == "COLLECT_PAN" else
+                               "\n".join(self._quote(amount, n, income) for n in choices) + " Your application terms are unchanged.")
+            return respond(self._answer_question(message, history) + (" " + FIELDS[pending][1] if pending in FIELDS else ""))
+        if words == "apply" and state.get("consultation"):
+            updates.update({k: v for k, v in state.pop("consultation").items() if v is not None})
+        if field:
+            state["editing"] = field
+            old = state.get(field)
+            if field == "pan" and old:
+                old = old[:2] + "*******" + old[-1]
+            if field == "tenure_months" and old:
+                old = f"{old} months"
+            return respond((f"Your current {field.replace('_', ' ')} is {old}. " if old else "") +
+                           "What would you like to change it to?")
+        if words in ("resume", "keep current terms", "never mind"):
+            state.pop("editing", None)
+            pending = None
+        if words in ("no", "nope", "nah", "change it", "edit") or (intent == Intent.MODIFY and not updates):
+            state["editing"] = "choose"
+            return respond(EDIT_PROMPT)
+        if words == "the previous one":
+            if pending in FIELDS and pending in state.get("previous", {}):
+                updates = {pending: state["previous"][pending]}
+            else:
+                return respond("Which previous value do you mean — income, loan amount or tenure?")
+        if pending in FIELDS and len(updates) == 1 and pending not in updates:
+            return respond(FIELDS[pending][1])
+        if pending in FIELDS and not updates:
+            return respond(FIELDS[pending][1])
+        if pending == "pan" and not e.pan:
+            return respond("Please enter a demo PAN with five letters, four digits and one letter.")
+        if stage == "HUMAN_REVIEW" and not pending and CONFIRM.fullmatch(words):
+            state.update(human_confirmed=True, stage="COLLECT_PHONE")
+            if state.get("phone") and state.get("address"):
+                state["stage"] = "PROCESSING"
+                return await self.handle_message("", state, history)
+            return respond("What phone is registered on your demo CRM profile?")
+        if intent == Intent.FRUSTRATED and not updates:
+            return respond("I understand this is frustrating. Your details are saved. How can I help?")
+        if not updates and stage == "COLLECT_PAN" and intent == Intent.GREETING:
+            return respond(f"Welcome! How much would you like to borrow for your {state.get('campaign', 'personal loan')}? You can also start with your demo PAN.")
+        if "monthly_income" in updates and not 0 < updates["monthly_income"] <= 1e10:
+            return respond("Please supply a positive monthly income up to ₹10 billion.")
+        if updates.keys() & {"loan_amount", "tenure_months"}:
+            check = self.master_agent.validate_loan_params(updates.get("loan_amount", state.get("loan_amount", 100000)),
+                                                          updates.get("tenure_months", state.get("tenure_months", 24)))
+            if check["status"] == "INVALID":
+                return respond(" ".join(check["reasons"]))
+        if "pan" in updates and updates["pan"] != state.get("pan"):
             if state.get("profile"):
-                return {"reply": "Your custom profile uses a generated demo PAN. Start a new chat to change profiles.", "state": state}
-            for field in ("phone", "address", "application_id", "human_confirmed", "decision"):
-                state.pop(field, None)
-            pan_check = self.master_agent.validate_pan(entities.pan)
-            if pan_check["status"] == "INVALID":
-                return {"reply": f"⚠️ {pan_check['reason']}", "state": state}
-            state["pan"] = pan_check["pan"]
-            base = f"Updated your PAN to {pan_check['pan']}. "
-            if state.get("stage") in ("COLLECT_INCOME", "COLLECT_LOAN", "COLLECT_TENURE", "HUMAN_REVIEW"):
-                base += "Let's continue. What's your monthly income?"
-                state["stage"] = "COLLECT_INCOME"
-            return {"reply": self._llm_rephrase(base, history), "state": state}
-
-        if entities.income:
-            state["monthly_income"] = entities.income
-            if state.get("stage") == "HUMAN_REVIEW":
-                state["stage"] = "HUMAN_REVIEW"
-                reply = f"Updated income to ₹{entities.income:,.0f}. Here's your revised summary:"
-                summary_result = self._show_review_summary(state, history)
-                summary_result["reply"] = reply + "\n\n" + summary_result["reply"]
-                return summary_result
-            state["stage"] = "COLLECT_LOAN"
-            reply = f"Updated income to ₹{entities.income:,.0f}. How much loan amount are you looking for?"
-            return {"reply": reply, "state": state}
-
-        if entities.amount:
-            param_check = self.master_agent.validate_loan_params(
-                entities.amount, state.get("tenure_months", 24)
-            )
-            if param_check["status"] == "INVALID":
-                reasons = "; ".join(param_check["reasons"])
-                return {"reply": f"⚠️ {reasons}. Please enter a valid loan amount.", "state": state}
-            state["loan_amount"] = entities.amount
-            if state.get("stage") == "HUMAN_REVIEW":
-                reply = f"Updated loan amount to ₹{entities.amount:,.0f}. Here's your revised summary:"
-                summary_result = self._show_review_summary(state, history)
-                summary_result["reply"] = reply + "\n\n" + summary_result["reply"]
-                return summary_result
-            state["stage"] = "COLLECT_TENURE"
-            reply = f"Updated loan amount to ₹{entities.amount:,.0f}. For how many months would you like the loan?"
-            return {"reply": reply, "state": state}
-
-        if entities.tenure_months:
-            param_check = self.master_agent.validate_loan_params(
-                state.get("loan_amount", 100000), entities.tenure_months
-            )
-            if param_check["status"] == "INVALID":
-                reasons = "; ".join(param_check["reasons"])
-                return {"reply": f"⚠️ {reasons}. Please enter a valid tenure.", "state": state}
-            state["tenure_months"] = entities.tenure_months
-            if state.get("stage") == "HUMAN_REVIEW":
-                reply = f"Updated tenure to {entities.tenure_months} months. Here's your revised summary:"
-                summary_result = self._show_review_summary(state, history)
-                summary_result["reply"] = reply + "\n\n" + summary_result["reply"]
-                return summary_result
-            state["stage"] = "HUMAN_REVIEW"
-            return self._show_review_summary(state, history)
-
-        base = "What would you like to change? You can update your PAN, income, loan amount, or tenure."
-        return {"reply": self._llm_rephrase(base, history), "state": state}
+                return respond("Your demo profile has a fixed PAN. Start a new chat to change profiles.")
+            state.pop("phone", None)
+            state.pop("address", None)
+        if budget and not question:
+            state["target_emi"] = float(budget[1].replace(",", "")) * (1000 if budget[2] else 1)
+        if updates:
+            for key, value in updates.items():
+                if key != "pan" and key in state and value != state[key]:
+                    state.setdefault("previous", {})[key] = state[key]
+            state.update(updates)
+            state.pop("editing", None)
+            state.pop("human_confirmed", None)
+        for key, (next_stage, prompt) in FIELDS.items():
+            if not state.get(key):
+                state["stage"] = next_stage
+                if next_stage == "COLLECT_TENURE":
+                    amount = state["loan_amount"]
+                    prompt = self._quote(amount, 24) + "\n" + self._quote(amount, 36) + "\n" + prompt
+                    if state.get("target_emi"):
+                        rate = self.master_agent.sales_agent.supported_products["personal_loan"]["interest_rate"]
+                        shortest = next((n for n in range(6, 61) if self.master_agent.credit_agent.calculate_emi(amount, rate, n) <= state["target_emi"]), None)
+                        prompt += (" Shortest term within your target: " + self._quote(amount, shortest)
+                                   if shortest else " Even 60 months exceeds your monthly target.")
+                return respond(prompt)
+        state["stage"] = "HUMAN_REVIEW"
+        if state.get("editing"):
+            return respond(EDIT_PROMPT)
+        return self._show_review_summary(state, history)

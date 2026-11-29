@@ -14,6 +14,7 @@ class SalesAgent:
                 "max_tenure": 60,
                 "interest_rate": 14,
                 "processing_fee": "1-2%",
+                "fee_min_pct": 1, "fee_max_pct": 2,
                 "prepayment": "Allowed after 6 EMIs",
             }
         }

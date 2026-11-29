@@ -40,6 +40,7 @@ class MasterAgent:
         return self.credit_agent.evaluate_eligibility(
             score=score, loan_amount=loan_amount, tenure=tenure,
             preapproved_limit=customer.preapproved_limit,
+            annual_rate=self.sales_agent.supported_products["personal_loan"]["interest_rate"],
         )
 
     def consult_sanction(self, credit_decision: Dict[str, Any]) -> Dict[str, Any]:

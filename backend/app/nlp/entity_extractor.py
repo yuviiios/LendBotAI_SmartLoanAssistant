@@ -31,17 +31,10 @@ class ExtractedEntities:
 class EntityExtractor:
     PAN_PATTERN = re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b")
 
-    AMOUNT_PATTERNS = [
-        (re.compile(r"(?:₹|rs\.?|inr)\s*(\d+(?:,\d{2,3})*(?:\.\d+)?)\s*(?:crore|cr)\b", re.IGNORECASE), 1e7),
-        (re.compile(r"(\d+(?:\.\d+)?)\s*(?:crore|cr)\b", re.IGNORECASE), 1e7),
-        (re.compile(r"(?:₹|rs\.?|inr)\s*(\d+(?:,\d{2,3})*(?:\.\d+)?)\s*(?:lakh|lakhs|lac|lacs|l)\b", re.IGNORECASE), 1e5),
-        (re.compile(r"(\d+(?:\.\d+)?)\s*(?:lakh|lakhs|lac|lacs|l)\b", re.IGNORECASE), 1e5),
-        (re.compile(r"(?:₹|rs\.?|inr)\s*(\d+(?:,\d{2,3})*(?:\.\d+)?)\s*(?:k)\b", re.IGNORECASE), 1e3),
-        (re.compile(r"(\d+(?:\.\d+)?)\s*(?:k)\b", re.IGNORECASE), 1e3),
-        (re.compile(r"(?:₹|rs\.?|inr)\s*(\d{1,3}(?:,\d{2,3})*(?:\.\d+)?)", re.IGNORECASE), 1),
-        (re.compile(r"\b(\d{4,10})\b"), 1),
-    ]
-
+    MONEY = re.compile(
+        r"(?<![\w.])(?:₹|rs\.?|inr)?\s*(-?\d[\d,]*(?:\.\d+)?)\s*"
+        r"(crores?|cr|lakhs?|lacs?|l|k)?(?!\w)", re.I)
+    MULTIPLIERS = {"c": 10000000, "l": 100000, "k": 1000}
     TENURE_PATTERNS = [
         (re.compile(r"(\d+)\s*(?:year|years|yr|yrs)\b", re.IGNORECASE), 12),
         (re.compile(r"(\d+)\s*(?:month|months|mo|mos)\b", re.IGNORECASE), 1),
@@ -73,20 +66,35 @@ class EntityExtractor:
             result.pan = pan_match.group()
             result.raw_matches["pan"] = pan_match.group()
 
-        # Amount
-        amount = self._extract_amount(clean_text)
-        if amount is not None:
-            if context_stage == "collect_income" or self.INCOME_CONTEXT.search(clean_text):
-                result.income = amount
-            else:
-                result.amount = amount
-            result.raw_matches["amount"] = amount
-
-        # Tenure
-        tenure = self._extract_tenure(clean_text)
-        if tenure is not None:
-            result.tenure_months = tenure
-            result.raw_matches["tenure_months"] = tenure
+        # Remove identifiers and durations before looking for monetary values.
+        terms = []
+        remaining = self.PAN_PATTERN.sub(" ", clean_text.upper())
+        for pattern, multiplier in self.TENURE_PATTERNS:
+            terms.extend(int(m[1]) * multiplier for m in pattern.finditer(remaining))
+            remaining = pattern.sub(" ", remaining)
+        if terms:
+            result.tenure_months = terms[0]
+            result.raw_matches["tenure_months"] = terms[0]
+            if len(set(terms)) > 1:
+                result.raw_matches["ambiguous"] = True
+        remaining = self.PHONE_PATTERN.sub(" ", remaining)
+        if context_stage == "collect_tenure" and remaining.strip().isdigit():
+            result.tenure_months = int(remaining)
+            result.raw_matches["tenure_months"] = result.tenure_months
+            remaining = ""
+        matches = list(self.MONEY.finditer(remaining))
+        for i, m in enumerate(matches):
+            before = remaining[matches[i-1].end() if i else 0:m.start()]
+            after = remaining[m.end():matches[i+1].start() if i+1 < len(matches) else None]
+            income = re.search(r"(?:salary|income|earn|making|get paid)\s*(?:is|to|of)?\s*$", before, re.I)
+            suffix = re.match(r"\s*(?:salary|income|per month|monthly salary)\b(?!\s+(?:is|to|of))", after, re.I)
+            explicit_amount = re.search(r"(?:amount|loan|borrow|need)\s*(?:is|to|of)?\s*$", before, re.I)
+            field = "income" if income or suffix or (context_stage == "collect_income" and not explicit_amount and len(matches)==1) else "amount"
+            value = float(m[1].rstrip(",").replace(",", "")) * self.MULTIPLIERS.get((m[2] or " ")[:1].lower(), 1)
+            if getattr(result, field) not in (None, value):
+                result.raw_matches["ambiguous"] = True
+            setattr(result, field, value)
+            result.raw_matches[field] = value
 
         # Phone
         phone_match = self.PHONE_PATTERN.search(clean_text)
@@ -101,27 +109,3 @@ class EntityExtractor:
             result.confirmation = False
 
         return result
-
-    def _extract_amount(self, text: str) -> Optional[float]:
-        text_no_commas = text.replace(",", "")
-        for pattern, multiplier in self.AMOUNT_PATTERNS:
-            search_text = text if multiplier == 1 and "," in text else text_no_commas
-            match = pattern.search(search_text if multiplier != 1 else text)
-            if match:
-                try:
-                    raw_val = match.group(1).replace(",", "")
-                    value = float(raw_val) * multiplier
-                    return int(value) if value == int(value) else value
-                except (ValueError, IndexError):
-                    continue
-        return None
-
-    def _extract_tenure(self, text: str) -> Optional[int]:
-        for pattern, multiplier in self.TENURE_PATTERNS:
-            match = pattern.search(text)
-            if match:
-                try:
-                    return int(match.group(1)) * multiplier
-                except (ValueError, IndexError):
-                    continue
-        return None

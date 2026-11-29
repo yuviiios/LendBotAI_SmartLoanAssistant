@@ -167,16 +167,44 @@ class TestFullFlow:
 
 class TestConversationMemory:
     @pytest.mark.asyncio
-    async def test_history_passed_to_llm(self, chat_agent, mock_llm):
+    async def test_provider_only_selects_safe_topics(self, chat_agent, mock_llm):
         state = {"stage": "COLLECT_INCOME", "pan": "ABCDE1234F"}
-        history = [
-            {"role": "user", "content": "hello"},
-            {"role": "assistant", "content": "Hi! Please share your PAN."},
-            {"role": "user", "content": "ABCDE1234F"},
-            {"role": "assistant", "content": "Thanks! What's your income?"},
-        ]
+        for output in ("your loan is approved", '{"topic":"rate","confidence":0.2}', None):
+            mock_llm.chat.side_effect = None
+            mock_llm.chat.return_value = output
+            result = await chat_agent.handle_message("what can you explain?", state)
+            assert "Which would help" in result["reply"]
+            assert state["stage"] == "COLLECT_INCOME"
 
-        await chat_agent.handle_message("what is the interest rate?", state, history)
+    @pytest.mark.asyncio
+    async def test_edit_after_rejecting_summary(self, chat_agent):
+        state = {}
+        for message in ("Need 2 lakh", "ABCDE1234F", "23k", "12 months", "No", "Tenure"):
+            result = await chat_agent.handle_message(message, state)
+        assert "12 months" in result["reply"]
+        result = await chat_agent.handle_message("24", state)
+        assert "estimated EMI" in result["reply"]
+        assert (state["pan"], state["loan_amount"], state["monthly_income"], state["tenure_months"]) == (
+            "ABCDE1234F", 200000, 23000, 24)
+        assert state["stage"] == "HUMAN_REVIEW"
 
-        mock_llm.chat.assert_called_once()
-        assert "Thanks! What's your income?" in mock_llm.chat.call_args.kwargs["system_prompt"]
+    @pytest.mark.asyncio
+    async def test_multi_field_atomic_edits(self, chat_agent):
+        state = {}
+        await chat_agent.handle_message("ABCDE1234F, salary is 23k and need 2L for 2 years", state)
+        assert state["stage"] == "HUMAN_REVIEW"
+        await chat_agent.handle_message("change amount to 200k and tenure to 61 months", state)
+        assert state["tenure_months"] == 24
+        await chat_agent.handle_message("change amount to 300k and tenure to 12 months", state)
+        assert (state["loan_amount"], state["tenure_months"]) == (300000, 12)
+        await chat_agent.handle_message("tenure", state)
+        await chat_agent.handle_message("the previous one", state)
+        assert state["tenure_months"] == 24
+
+    @pytest.mark.asyncio
+    async def test_explore_then_apply(self, chat_agent):
+        state = {}
+        result = await chat_agent.handle_message("My salary is 23k. Can I afford a 2 lakh loan?", state)
+        assert "PAN" not in result["reply"] and "stated income" in result["reply"]
+        await chat_agent.handle_message("apply", state)
+        assert (state["loan_amount"], state["monthly_income"]) == (200000, 23000)
