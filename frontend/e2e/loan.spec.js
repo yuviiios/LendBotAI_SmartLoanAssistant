@@ -98,3 +98,17 @@ test("changing tenure survives refresh and updates the progress panel", async ({
   await expect(page.getByRole("log")).not.toContainText("ABCDE1234F");
   await expect(page.getByRole("button", { name: "Confirm application" })).toBeVisible();
 });
+
+test("lost ownership blocks the stale chat and New Chat can greet and resume", async ({ page, context }) => {
+  await page.goto("/");
+  await say(page, "Hello", "PAN");
+  await context.clearCookies();
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("Select New Chat");
+  await expect(page.getByPlaceholder("Type your message...")).toBeDisabled();
+  await page.getByRole("button", { name: "New Chat" }).click();
+  await say(page, "Hello", "PAN");
+  await say(page, "Need 2 lakh", "PAN");
+  await page.reload();
+  await expect(page.getByRole("log")).toContainText("Need 2 lakh");
+});

@@ -4,9 +4,16 @@ import ApplicationPanel from "./ApplicationPanel";
 import { applicationView } from "./applicationView";
 import "./App.css";
 
-const API_URL = import.meta.env.VITE_API_URL || "";
+const configuredApi = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
+const hostedApi = "https://loan-chatbot-0kt2.onrender.com";
+const useProxy = import.meta.env.PROD && location.hostname.endsWith(".vercel.app") &&
+  (!configuredApi || configuredApi === hostedApi);
+const defaultApi = useProxy ? "" : configuredApi;
+const unavailable = "This browser can no longer open the saved chat. Select New Chat to continue.";
 
 function App() {
+  const [apiUrl, setApiUrl] = useState(defaultApi);
+  const [accessError, setAccessError] = useState("");
   const [messages, setMessages] = useState([]);
   const [showProfile, setShowProfile] = useState(false);
   const [profileError, setProfileError] = useState("");
@@ -46,18 +53,39 @@ function App() {
   }
 
   useEffect(() => {
-    sessionStorage.setItem("lendbot-session", sessionId);
+    const savedId = sessionStorage.getItem("lendbot-session");
+    const savedEndpoint = sessionStorage.getItem("lendbot-endpoint");
     const controller = new AbortController();
-    fetch(API_URL + "/api/chat/" + sessionId, { signal: controller.signal, credentials: "include" })
-      .then((response) => response.ok ? response.json() : Promise.reject())
-      .then((data) => { if (!controller.signal.aborted) restore(data); })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setMessages([{ role: "bot", text: "Could not restore this chat. Refresh to retry or start a new chat." }]);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setIsLoading(false);
-      });
+    async function load() {
+      const options = { signal: controller.signal, credentials: "include" };
+      const endpoint = defaultApi;
+      // Existing hosted chats may still have an owner cookie on the original API host.
+      if (useProxy && savedId === sessionId && savedEndpoint !== "proxy") {
+        const original = await fetch(hostedApi + "/api/chat/" + sessionId, options);
+        if (original.ok) {
+          const data = await original.json();
+          if (data.revision > 0 && !controller.signal.aborted) {
+            setApiUrl(hostedApi);
+            sessionStorage.setItem("lendbot-endpoint", "direct");
+            restore(data);
+            return;
+          }
+        } else if (original.status !== 404) throw new Error("Could not restore this chat. Refresh to retry.");
+      }
+      const response = await fetch(endpoint + "/api/chat/" + sessionId, options);
+      if (!response.ok) throw new Error(response.status === 404 ? unavailable : "Could not restore this chat. Refresh to retry.");
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      sessionStorage.setItem("lendbot-session", sessionId);
+      sessionStorage.setItem("lendbot-endpoint", useProxy ? "proxy" : "direct");
+      setApiUrl(endpoint);
+      restore(data);
+    }
+    load().catch((error) => {
+      if (!controller.signal.aborted) setAccessError(error.message || "Could not restore this chat. Refresh to retry.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setIsLoading(false);
+    });
     return () => controller.abort();
   }, [sessionId]);
 
@@ -68,7 +96,7 @@ function App() {
       const body = new FormData();
       body.append("file", file);
       const response = await fetch(
-        API_URL +
+        apiUrl +
           "/api/applications/" +
           pending.application_id +
           "/salary-slip",
@@ -123,7 +151,7 @@ function App() {
     setIsLoading(true);
 
     try {
-      const response = await fetch(`${API_URL}/api/chat`, {
+      const response = await fetch(`${apiUrl}/api/chat`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -141,8 +169,12 @@ function App() {
       });
 
       const data = await response.json();
+      if (response.status === 404) {
+        setAccessError(unavailable);
+        return;
+      }
       if (response.status === 409) {
-        const latest = await fetch(API_URL + "/api/chat/" + sessionId, { credentials: "include" });
+        const latest = await fetch(apiUrl + "/api/chat/" + sessionId, { credentials: "include" });
         if (latest.ok) restore(await latest.json());
       }
       if (!response.ok)
@@ -182,6 +214,8 @@ function App() {
   }
 
   function resetChat() {
+    setAccessError("");
+    setApiUrl(defaultApi);
     setShowProfile(false);
     setProfileError("");
     sessionStorage.removeItem("lendbot-view-" + sessionId);
@@ -246,7 +280,7 @@ function App() {
                 <h2>Loan consultation</h2>
               </div>
               <span className={"status " + (view.approved ? "approved" : "")}>
-                {!messages.length ? "New application" : view.status}
+                {accessError ? "Chat unavailable" : !messages.length ? "New application" : view.status}
               </span>
             </div>
             <div
@@ -270,7 +304,8 @@ function App() {
                   onStart={(profile) => sendMessage("Start my custom simulation", profile)}
                   onCancel={() => setShowProfile(false)} />
               )}
-              {!messages.length && !showProfile && (
+              {accessError && <p role="alert">{accessError}</p>}
+              {!accessError && !messages.length && !showProfile && (
                 <div className="starters">
                   <button disabled={isLoading} onClick={() => setShowProfile(true)}>Use my own profile</button>
                   {[
@@ -300,7 +335,7 @@ function App() {
                   <div>{msg.text.replace(/\*\*(.*?)\*\*/g, "$1")}</div>
                 </div>
               ))}
-              {view.review && !isLoading && (
+              {!accessError && view.review && !isLoading && (
                 <div className="starters" aria-label="Application actions">
                   {(view.editing ? ["Keep current terms"] : ["Change tenure", "Compare options", "Confirm application"]).map(action =>
                     <button key={action} onClick={() => sendMessage(action)}>{action}</button>)}
@@ -315,7 +350,7 @@ function App() {
                 <section className="action-card">
                   <span className="small-label">INCOME VERIFICATION</span>
                   <h3>Salary slip required</h3>
-                  <a href={API_URL + pending.sample_slip_url}>
+                  <a href={apiUrl + pending.sample_slip_url}>
                     Download demo salary slip
                   </a>
                   <label>
@@ -337,7 +372,7 @@ function App() {
                   <span className="small-label">APPROVED</span>
                   <h3>Your sanction letter is ready</h3>
                   <a
-                    href={API_URL + sanctionUrl}
+                    href={apiUrl + sanctionUrl}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -359,9 +394,9 @@ function App() {
                 placeholder="Type your message..."
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                disabled={isLoading || showProfile}
+                disabled={Boolean(accessError) || isLoading || showProfile}
               />
-              <button type="submit" disabled={showProfile || isLoading || !input.trim()}>
+              <button type="submit" disabled={Boolean(accessError) || showProfile || isLoading || !input.trim()}>
                 Send <span aria-hidden="true">↑</span>
               </button>
             </form>
