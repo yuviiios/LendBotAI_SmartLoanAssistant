@@ -208,3 +208,41 @@ class TestConversationMemory:
         assert "PAN" not in result["reply"] and "stated income" in result["reply"]
         await chat_agent.handle_message("apply", state)
         assert (state["loan_amount"], state["monthly_income"]) == (200000, 23000)
+
+    @pytest.mark.asyncio
+    async def test_midflow_correction_and_restart(self, chat_agent):
+        state = {}
+        for msg in ("Need 2 lakh", "ABCDE1234F", "change amount to 3 lakh"):
+            await chat_agent.handle_message(msg, state)
+        assert state["stage"] == "COLLECT_INCOME"
+        assert state["loan_amount"] == 300000
+        await chat_agent.handle_message("23k salary", state)
+        for invalid in ("-12 months", "1.5 months", "12 or 24 months"):
+            before = state.copy()
+            await chat_agent.handle_message(invalid, state)
+            assert state["stage"] == before["stage"] == "COLLECT_TENURE"
+        await chat_agent.handle_message("12 months", state)
+        await chat_agent.handle_message("yes", state)
+        await chat_agent.handle_message("change tenure to 24 months", state)
+        assert state["stage"] == "HUMAN_REVIEW" and not state.get("human_confirmed")
+        await chat_agent.handle_message("cancel", state)
+        assert state["stage"] == "CANCELLED"
+        await chat_agent.handle_message("start again", state)
+        assert state["stage"] == "COLLECT_PAN" and "loan_amount" not in state
+
+    @pytest.mark.asyncio
+    async def test_question_interrupts_edit_and_previous_value_is_restored(self, chat_agent):
+        state = {}
+        for msg in ("ABCDE1234F salary 23k need 200k for 12 months", "change tenure", "24", "tenure",
+                    "what is the processing fee?", "the previous one"):
+            result = await chat_agent.handle_message(msg, state)
+        assert state["tenure_months"] == 12
+        assert "Application Summary" in result["reply"]
+
+    @pytest.mark.asyncio
+    async def test_compare_two_tenures_keeps_selected_terms(self, chat_agent):
+        state = {}
+        await chat_agent.handle_message("ABCDE1234F salary 23k need 2L for 36 months", state)
+        result = await chat_agent.handle_message("compare 12 and 24 months", state)
+        assert "12 months at" in result["reply"] and "24 months at" in result["reply"]
+        assert state["tenure_months"] == 36

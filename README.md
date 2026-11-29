@@ -29,7 +29,15 @@ flowchart TD
 
 Vite builds the frontend. ReportLab generates sanction letters. SQLAlchemy stores chat history, decisions and PDFs in SQLite locally, with PostgreSQL supported for shared deployments.
 
-Scikit-learn classifies chat intent. Gemini is optional for conversational wording. The underwriting rules run in Python.
+The SQL chat row holds the current stage, editable terms, pending edit, previous field values and submission key. Each turn acquires a lease and checks the supplied revision. The progress panel and transcript restore from the server. “No”, “tenure”, then “24” changes only the tenure and returns to review. A question or comparison leaves the draft available. Before submitting, applicants can edit multiple terms together. A submitted application awaiting documents must be cancelled before replacing it.
+
+Scikit-learn classifies intent. The optional Gemini call selects a product explanation from a validated list using lending keywords. Python supplies all financial figures and underwriting decisions. Estimates use monthly reducing-balance interest, rounded instalments, and the demo processing-fee range. The affordability percentage uses stated income. Verification uses the simulated CRM and payroll evidence.
+
+### Demo access and recovery
+
+The API issues an HttpOnly browser cookie and binds chats, applications and PDFs to its digest. API clients must retain their cookie jar. Serve UI and API on the same site where possible. Separate HTTPS sites require credentialed CORS and browser support for cross-site cookies. A chat can resume after refresh or a server restart while its database, browser credential and session ID remain available. Clearing the cookie or opening pre-upgrade records without an owner digest requires starting a new demo. The API cannot authenticate ownership of those legacy records.
+
+Transcripts mask PAN and contact details. Private database inputs still contain the values needed for simulated verification. Use fictional profiles. The demo write limit is 120 POST requests per peer address per minute per worker. Shared hosting needs an appropriately configured proxy and persistent database.
 
 | After KYC, apply the first matching rule | Outcome |
 | --- | --- |

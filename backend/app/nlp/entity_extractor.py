@@ -13,6 +13,7 @@ than the bare regex in chat_agent.py because it handles:
 """
 
 import re
+from decimal import Decimal
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -36,8 +37,8 @@ class EntityExtractor:
         r"(crores?|cr|lakhs?|lacs?|l|k)?(?!\w)", re.I)
     MULTIPLIERS = {"c": 10000000, "l": 100000, "k": 1000}
     TENURE_PATTERNS = [
-        (re.compile(r"(\d+)\s*(?:year|years|yr|yrs)\b", re.IGNORECASE), 12),
-        (re.compile(r"(\d+)\s*(?:month|months|mo|mos)\b", re.IGNORECASE), 1),
+        (re.compile(r"(-?\d+(?:\.\d+)?)\s*(?:year|years|yr|yrs)\b", re.IGNORECASE), 12),
+        (re.compile(r"(-?\d+(?:\.\d+)?)\s*(?:month|months|mo|mos)\b", re.IGNORECASE), 1),
     ]
 
     PHONE_PATTERN = re.compile(r"\b(?:\+91[\s-]?)?[6-9]\d{9}\b")
@@ -66,15 +67,18 @@ class EntityExtractor:
             result.pan = pan_match.group()
             result.raw_matches["pan"] = pan_match.group()
 
+        if len(set(self.PAN_PATTERN.findall(clean_text.upper()))) > 1:
+            result.raw_matches["ambiguous"] = True
+
         # Remove identifiers and durations before looking for monetary values.
         terms = []
         remaining = self.PAN_PATTERN.sub(" ", clean_text.upper())
         for pattern, multiplier in self.TENURE_PATTERNS:
-            terms.extend(int(m[1]) * multiplier for m in pattern.finditer(remaining))
+            terms.extend(Decimal(m[1]) * multiplier for m in pattern.finditer(remaining))
             remaining = pattern.sub(" ", remaining)
         if terms:
-            result.tenure_months = terms[0]
-            result.raw_matches["tenure_months"] = terms[0]
+            result.tenure_months = int(terms[0]) if terms[0] == terms[0].to_integral_value() else 0
+            result.raw_matches["tenure_months"] = result.tenure_months
             if len(set(terms)) > 1:
                 result.raw_matches["ambiguous"] = True
         remaining = self.PHONE_PATTERN.sub(" ", remaining)

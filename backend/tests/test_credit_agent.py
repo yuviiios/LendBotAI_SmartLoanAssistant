@@ -29,3 +29,19 @@ def test_verified_salary_boundary(salary_delta, expected):
         verified_monthly_salary=float(2 * emi + Decimal(str(salary_delta))),
     )
     assert decision["reason_code"] == expected
+
+
+def test_emi_against_discounted_cash_flows_and_zero_rate():
+    agent = CreditAgent(None)
+    rate = Decimal("0.14") / 12
+    factor = sum((1 + rate) ** -i for i in range(1, 25))
+    emi = Decimal(str(agent.calculate_emi(200000, 14, 24)))
+    assert abs(emi - Decimal(200000) / factor) <= Decimal("0.005")
+    assert agent.calculate_emi(10000, 0, 3) == 3333.33
+
+
+@pytest.mark.parametrize("amount,rate,term", [(0, 14, 24), (100, -1, 24), (100, 14, 0),
+                                              (100, float("nan"), 24)])
+def test_invalid_emi_inputs(amount, rate, term):
+    with pytest.raises(ValueError):
+        CreditAgent(None).calculate_emi(amount, rate, term)

@@ -1,10 +1,11 @@
 from app.services.applications import load_application
 import re
 from uuid import uuid4
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Literal
+from pydantic import BaseModel, Field
 
 from app.nlp.intent_classifier import IntentClassifier, Intent
-from app.nlp.entity_extractor import EntityExtractor, ExtractedEntities
+from app.nlp.entity_extractor import EntityExtractor
 from app.core.logger import StructuredLogger
 
 logger = StructuredLogger("ChatAgent")
@@ -20,6 +21,11 @@ ALIASES = {"pan": "pan", "income": "monthly_income", "salary": "monthly_income",
            "duration": "tenure_months", "tenur": "tenure_months"}
 EDIT_PROMPT = "What would you like to change — PAN, income, loan amount, or tenure?"
 CONFIRM = re.compile(r"(yes|yep|yeah|haan|ok|okay|sure|confirm(?: application)?|proceed)( please)?[.!]?", re.I)
+
+
+class QuestionTopic(BaseModel):
+    topic: Literal["rate", "fees", "emi", "prepayment"]
+    confidence: float = Field(strict=True, ge=0, le=1)
 
 
 class ChatAgent:
@@ -41,14 +47,13 @@ class ChatAgent:
                 return answers[topic]
         # Model may select an explanation, never supply financial facts or change state.
         try:
-            import json
-            answer = json.loads(self.llm_service.chat(
+            answer = QuestionTopic.model_validate_json(self.llm_service.chat(
                 system_prompt='Return JSON with topic (rate, fees, emi, prepayment) and confidence from 0 to 1.',
                 user_message=" ".join(word for word in re.findall(r"[a-z]+", message.lower())
                                       if word in {"payment", "monthly", "cost", "borrow", "early", "repay",
                                                   "interest", "fee", "emi", "charges", "installment", "penalty"})))
-            if 0.8 <= float(answer["confidence"]) <= 1:
-                return answers[answer["topic"]]
+            if answer.confidence >= 0.8:
+                return answers[answer.topic]
         except Exception:
             pass
         return "I can explain interest rates, fees, EMI or prepayment. Which would help?"
@@ -64,9 +69,20 @@ class ChatAgent:
         history = history or []
         stage = state.get("stage", "COLLECT_PAN")
 
+        if stage in ("COLLECT_PHONE", "COLLECT_ADDRESS", "PROCESSING", "HUMAN_REVIEW"):
+            missing = next((step for key, (step, _) in FIELDS.items() if not state.get(key)), None)
+            if missing:
+                state.pop("human_confirmed", None)
+                state["stage"] = stage = missing
+        if stage == "COLLECT_ADDRESS" and not state.get("phone"):
+            state["stage"] = stage = "COLLECT_PHONE"
+
         if stage == "AWAITING_SALARY_SLIP" and state.get("application_id"):
             record = load_application(state["application_id"])
-            if record and record["decision"]["result"]["status"] != "HOLD":
+            if not record or not record.get("decision"):
+                return {"reply": "The saved decision is unavailable. Please retry.", "state": state}
+            state["decision"] = record["decision"]
+            if record["decision"]["result"]["status"] != "HOLD":
                 state["decision"] = record["decision"]
                 state["stage"] = stage = "DONE"
                 if record["decision"]["stage"] == "SANCTION":
@@ -74,10 +90,6 @@ class ChatAgent:
 
         # NLP analysis
         intent, confidence = self.intent_classifier.predict(message)
-        entities: ExtractedEntities = self.entity_extractor.extract(
-            message, context_stage=stage.lower()
-        )
-
         state["last_intent"] = {"intent": intent.value, "confidence": round(confidence, 3)}
 
         logger.info(
@@ -85,7 +97,6 @@ class ChatAgent:
             stage=stage,
             intent=intent.value,
             confidence=round(confidence, 3),
-            entity_types=list(entities.raw_matches),
         )
 
         # Track which agents participated
@@ -98,7 +109,10 @@ class ChatAgent:
         if message.strip().lower() in ("cancel", "stop", "no thanks", "cancel application") and stage != "DONE":
             from app.services.applications import cancel_pending
             if state.get("application_id"):
-                cancel_pending(state["application_id"])
+                outcome = cancel_pending(state["application_id"])
+                if outcome and outcome["result"]["status"] != "CANCELLED":
+                    state.update(stage="DONE", decision=outcome)
+                    return await self.handle_message("", state, history)
             state.clear()
             state["stage"] = "CANCELLED"
             return {"reply": "Your application is closed. You can start a new chat whenever you wish.", "state": state}
@@ -109,14 +123,19 @@ class ChatAgent:
         if stage == "CANCELLED":
             return {"reply": "This application is closed. Select New Chat to start again.", "state": state}
 
-        if stage == "COLLECT_PHONE" and intent != Intent.ASK_QUESTION:
+        if stage in ("COLLECT_PHONE", "COLLECT_ADDRESS") and re.match(r"^(change|edit|update)\b", message.strip(), re.I):
+            state.pop("human_confirmed", None)
+            state["stage"] = "HUMAN_REVIEW"
+            return await self._draft(message, state, intent, history)
+
+        if stage == "COLLECT_PHONE" and intent != Intent.ASK_QUESTION and "?" not in message:
             digits = re.sub(r"[\s()-]", "", message).removeprefix("+91")
             if not (digits.isdigit() and len(digits) == 10):
                 return {"reply": "Please enter the ten-digit phone on your demo CRM profile.", "state": state}
             state.update(phone=digits, stage="COLLECT_ADDRESS")
             return {"reply": "What street address is registered on that profile?", "state": state}
 
-        if stage == "COLLECT_ADDRESS" and intent != Intent.ASK_QUESTION:
+        if stage == "COLLECT_ADDRESS" and intent != Intent.ASK_QUESTION and "?" not in message:
             if not self.master_agent.kyc_agent.verify_contact(state["pan"], state["phone"], message):
                 state.update(stage="COLLECT_PHONE")
                 return {"reply": "Those details do not match the CRM. Let's try your registered phone again.", "state": state}
@@ -127,6 +146,8 @@ class ChatAgent:
             return await self._draft(message, state, intent, history)
 
         if stage == "AWAITING_SALARY_SLIP":
+            if not state.get("decision"):
+                return {"reply": "The saved decision is unavailable. Please retry.", "state": state}
             decision = state["decision"]
             return {"reply": decision["result"]["reason"] + " Cancel this application to change submitted terms.",
                     "state": state, "decision": decision}
@@ -144,12 +165,12 @@ class ChatAgent:
             result = decision.get("result", {})
 
             if decision.get("stage") == "SANCTION" and result.get("status") == "SANCTIONED":
-                sanction_id = result.get("sanction_id")
+                terms = result["terms"]
                 reply = (
                     f"Demo only: your simulated loan was approved.\n\n"
-                    f"Loan Amount: ₹{state['loan_amount']:,}\n"
-                    f"Tenure: {state.get('tenure_months', 24)} months\n"
-                    f"Interest Rate: 14%\n"
+                    f"Loan Amount: ₹{terms['loan_amount']:,}\n"
+                    f"Tenure: {terms['tenure_months']} months\n"
+                    f"Interest Rate: {terms['interest_rate']}%\n"
                     f"EMI: ₹{result.get('approved_emi'):,}\n\n"
                     f"Agents involved: {', '.join(state.get('agents_consulted', []))}\n\n"
                     f"You can download your sanction letter below."
@@ -158,7 +179,7 @@ class ChatAgent:
                     "reply": reply,
                     "state": state,
                     "decision": decision,
-                    "sanction_letter_url": result["document"]["download_url"] if result.get("document") else f"/static/outputs/sanction_{sanction_id}.txt",
+                    "sanction_letter_url": result.get("document", {}).get("download_url"),
                 }
 
             reply = (
@@ -253,29 +274,41 @@ class ChatAgent:
         terms = message
         if budget:
             terms = words[:budget.start()] + words[budget.end():]
+        comparison_tenures = []
+        if question:
+            pair = re.search(r"\b(\d+)\s*(?:months?\s*)?(?:or|and|vs\.?|versus)\s*(\d+)\s*months?\b", terms, re.I)
+            if pair:
+                comparison_tenures = [int(pair[1]), int(pair[2])]
+                terms = terms[:pair.start()] + terms[pair.end():]
         e = self.entity_extractor.extract(terms, context.lower())
         updates = {k: v for k, v in dict(pan=e.pan, monthly_income=e.income, loan_amount=e.amount,
                                          tenure_months=e.tenure_months).items() if v is not None}
         if e.raw_matches.get("ambiguous"):
             return respond("I heard two values for the same field. Which one should I use?")
+        if "monthly_income" in updates and not 0 < updates["monthly_income"] <= 1e10:
+            return respond("Please supply a positive monthly income up to ₹10 billion.")
         if question or (intent == Intent.ASK_QUESTION and not field and not updates):
             amount = updates.get("loan_amount", state.get("loan_amount") or state.get("consultation", {}).get("loan_amount"))
             income = updates.get("monthly_income", state.get("monthly_income") or state.get("consultation", {}).get("monthly_income"))
-            if amount and re.search(r"afford|repay|compare|what if|emi", words):
-                choices = [e.tenure_months] if e.tenure_months is not None else [24, 36]
+            if amount and (comparison_tenures or re.search(r"afford|repay|compare|what if|emi", words)):
+                choices = comparison_tenures or ([e.tenure_months] if e.tenure_months is not None else [24, 36])
                 for n in choices:
                     check = self.master_agent.validate_loan_params(amount, n)
                     if check["status"] == "INVALID":
                         return respond(" ".join(check["reasons"]))
+                comparison = "\n".join(self._quote(amount, n, income) for n in choices)
                 if stage == "COLLECT_PAN" and not state.get("pan"):
-                    state["consultation"] = {"loan_amount": amount, "monthly_income": income}
-                return respond("\n".join(self._quote(amount, n, income) for n in choices) +
-                               "\n" + self._fees(amount) + " These are demo estimates. Say apply to use these terms."
-                               if stage == "COLLECT_PAN" else
-                               "\n".join(self._quote(amount, n, income) for n in choices) + " Your application terms are unchanged.")
+                    state["consultation"] = {"loan_amount": amount, "monthly_income": income,
+                                             "tenure_months": e.tenure_months}
+                    return respond(comparison + "\n" + self._fees(amount) + " These are demo estimates. Say apply to use these terms.")
+                return respond(comparison + " Your application terms are unchanged.")
             return respond(self._answer_question(message, history) + (" " + FIELDS[pending][1] if pending in FIELDS else ""))
         if words == "apply" and state.get("consultation"):
             updates.update({k: v for k, v in state.pop("consultation").items() if v is not None})
+        if stage == "HUMAN_REVIEW" and not pending and words.isdigit():
+            return respond("Which field is that number for — tenure, income, or loan amount?")
+        if re.search(r"\bpan\s+(?:is|to)\b", words) and not e.pan:
+            return respond("Please enter the demo PAN as five letters, four digits and one letter.")
         if field:
             state["editing"] = field
             old = state.get(field)
@@ -283,7 +316,7 @@ class ChatAgent:
                 old = old[:2] + "*******" + old[-1]
             if field == "tenure_months" and old:
                 old = f"{old} months"
-            return respond((f"Your current {field.replace('_', ' ')} is {old}. " if old else "") +
+            return respond((f"Your current {field.replace('_months', '').replace('_', ' ')} is {old}. " if old else "") +
                            "What would you like to change it to?")
         if words in ("resume", "keep current terms", "never mind"):
             state.pop("editing", None)
@@ -312,8 +345,6 @@ class ChatAgent:
             return respond("I understand this is frustrating. Your details are saved. How can I help?")
         if not updates and stage == "COLLECT_PAN" and intent == Intent.GREETING:
             return respond(f"Welcome! How much would you like to borrow for your {state.get('campaign', 'personal loan')}? You can also start with your demo PAN.")
-        if "monthly_income" in updates and not 0 < updates["monthly_income"] <= 1e10:
-            return respond("Please supply a positive monthly income up to ₹10 billion.")
         if updates.keys() & {"loan_amount", "tenure_months"}:
             check = self.master_agent.validate_loan_params(updates.get("loan_amount", state.get("loan_amount", 100000)),
                                                           updates.get("tenure_months", state.get("tenure_months", 24)))
@@ -327,6 +358,8 @@ class ChatAgent:
         if budget and not question:
             state["target_emi"] = float(budget[1].replace(",", "")) * (1000 if budget[2] else 1)
         if updates:
+            if any(state.get(key) != value for key, value in updates.items()):
+                state.pop("submission_key", None)
             for key, value in updates.items():
                 if key != "pan" and key in state and value != state[key]:
                     state.setdefault("previous", {})[key] = state[key]

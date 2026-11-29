@@ -29,3 +29,21 @@ def test_only_owner_can_restore_or_update_chat_and_download_letter():
     assert "11 Demo Lane" not in owner.get(path).text
     assert "0000000001" not in owner.get(path).text
     assert send("yes", 4).json()["state"]["decision"] == decision
+
+
+def test_pending_edit_survives_database_reopen():
+    from app.services.applications import database, engine
+    from app.dependencies import get_chat_agent, get_session_store
+
+    client = TestClient(app)
+    session = str(uuid4())
+    for revision, msg in enumerate(["ABCDE1234F salary 23k need 2L for 12 months", "no", "tenure"]):
+        assert client.post("/api/chat", json=dict(message=msg, session_id=session, revision=revision)).is_success
+    database().dispose()
+    engine.cache_clear()
+    get_session_store.cache_clear()
+    get_chat_agent.cache_clear()
+    saved = client.get("/api/chat/" + session).json()
+    assert saved["state"]["editing"] == "tenure_months"
+    response = client.post("/api/chat", json=dict(message="24", session_id=session, revision=saved["revision"]))
+    assert response.json()["state"]["tenure_months"] == 24
