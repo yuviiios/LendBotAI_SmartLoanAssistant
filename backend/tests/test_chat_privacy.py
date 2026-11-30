@@ -47,3 +47,10 @@ def test_pending_edit_survives_database_reopen():
     assert saved["state"]["editing"] == "tenure_months"
     response = client.post("/api/chat", json=dict(message="24", session_id=session, revision=saved["revision"]))
     assert response.json()["state"]["tenure_months"] == 24
+
+
+def test_saved_address_prompt_uses_current_wording():
+    from app.services.privacy import safe_history
+
+    old = [{"role": "assistant", "content": "What fictional street address should we use?"}]
+    assert safe_history(old, {})[0]["content"] == "What’s your street address?"

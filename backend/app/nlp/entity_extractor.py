@@ -77,7 +77,10 @@ class EntityExtractor:
             terms.extend(Decimal(m[1]) * multiplier for m in pattern.finditer(remaining))
             remaining = pattern.sub(" ", remaining)
         if terms:
-            result.tenure_months = int(terms[0]) if terms[0] == terms[0].to_integral_value() else 0
+            if terms[0] != terms[0].to_integral_value():
+                result.raw_matches["fractional_months"] = str(terms[0].normalize())
+            else:
+                result.tenure_months = int(terms[0])
             result.raw_matches["tenure_months"] = result.tenure_months
             if len(set(terms)) > 1:
                 result.raw_matches["ambiguous"] = True

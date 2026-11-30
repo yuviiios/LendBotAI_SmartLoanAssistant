@@ -8,7 +8,7 @@ LendBot simulates a personal loan application for an Indian NBFC. In one chat, a
 
 Type “Can I afford a loan with a 30k salary?” and then “1 lakh for education”. Compare monthly repayments, select a tenure and say “apply” when ready. Use fictional details throughout. You can supply several details together, pause for a question or correct a field before confirming. After confirmation the existing underwriting graph handles simulated KYC, credit checks, document requests and the demo letter.
 
-**Preset customers.** Select “Use a demo customer” and type a customer ID, or supply a preset demo PAN. The ten fictional records remain available in [the fixture directory](backend/app/services/customers.csv). For the salary-slip scenario use C001, request ₹3,00,000 over 24 months, then confirm the fixture’s registered phone and address.
+**Preset customers.** Select “Use a sample customer” and type a customer ID, or supply a preset demo PAN. The ten fictional records remain available in [the fixture directory](backend/app/services/customers.csv). For the salary-slip scenario use C001, request ₹3,00,000 over 24 months, then confirm the fixture’s registered phone and address.
 
 **New fictional applicants.** The simulator uses a versioned hash of the fictional PAN to generate a repeatable bureau score, offer limit and separate payroll fixture. Reported income drives affordability estimates. A payroll amount becomes verified evidence only when the document step accepts the sample slip. Contact matching for new applicants uses their session-scoped simulated CRM record. All figures and identity checks are fictional.
 

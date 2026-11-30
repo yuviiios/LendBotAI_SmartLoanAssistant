@@ -26,7 +26,7 @@ test("salary slip approval survives refresh and produces a PDF", async ({page}) 
   await apply(page, {pan: "ABCDE1234F", amount: "300000", phone: "0000000001",
     address: "11 Demo Lane", expected: "salary slip"});
   await page.reload();
-  const sample = page.getByRole("link", {name: "Download demo salary slip"});
+  const sample = page.getByRole("link", {name: "Download sample salary slip"});
   const downloaded = page.waitForEvent("download");
   await sample.click();
   const file = await downloaded;
@@ -61,10 +61,14 @@ test("a first-time applicant compares, edits and completes everything in chat", 
   await page.getByRole("button", {name: "Start application"}).click();
   await expect(page.locator(".message.bot").last()).toContainText("PAN");
   await say(page, "SYNTH1234X, my name is Sample Applicant", "phone");
+  await expect(page.getByRole("log")).not.toContainText("[applicant details supplied]");
   await page.reload();
+  await expect(page.getByText("What’s your 10-digit phone number?")).toBeVisible();
+  await expect(page.getByRole("log")).not.toContainText("[applicant details supplied]");
+  await expect(page.getByRole("log")).not.toContainText("Sample Applicant");
   await say(page, "phone is 0000000012, address is 12 Sample Road", "Application Summary");
   await say(page, "change tenure to 36 months", "36 months at");
-  await say(page, "yes", "simulated loan was approved");
+  await say(page, "yes", "approved in this simulation");
   await page.reload();
   await expect(page.getByRole("link", {name: "Download Letter"})).toBeVisible();
 });
@@ -80,6 +84,7 @@ test("changing tenure survives refresh and updates the progress panel", async ({
   await say(page, "Need 2 lakh", "estimated EMI");
   await say(page, "ABCDE1234F", "income");
   await say(page, "23k", "36 months");
+  await say(page, "1.2 years", "14.4 months");
   await say(page, "12 months", "Application Summary");
   const before = await page.getByText("Monthly EMI", { exact: true }).locator("+ dd").innerText();
   await say(page, "No", "change");

@@ -10,6 +10,9 @@ const useProxy = import.meta.env.PROD && location.hostname.endsWith(".vercel.app
 const defaultApi = useProxy ? "" : configuredApi;
 const unavailable = "This browser can no longer open the saved chat. Select New Chat to continue.";
 
+// Older transcripts retain redaction receipts. Never render those as user messages.
+const privateReceipt = /\[(?:applicant details supplied|contact detail supplied|detail hidden|phone hidden)\]/i;
+
 function App() {
   const [apiUrl, setApiUrl] = useState(defaultApi);
   const [accessError, setAccessError] = useState("");
@@ -110,7 +113,7 @@ function App() {
           role: "bot",
           text:
             result.status === "SANCTIONED"
-              ? "Demo salary verified. Simulated approval for ₹" +
+              ? "Salary verified. This simulation approved ₹" +
                 result.terms.loan_amount.toLocaleString("en-IN") +
                 " over " +
                 result.terms.tenure_months +
@@ -284,14 +287,14 @@ function App() {
                 <h3>How can I help you today?</h3>
                 <p>
                   Tell me how much you’d like to borrow, or ask what you could afford.
-                  Use fictional details if you decide to apply. All checks are simulated.
+                  You can compare repayments before you apply.
                 </p>
               </div>
               {accessError && <p role="alert">{accessError}</p>}
               {!accessError && !messages.length && (
                 <div className="starters">
                   {[
-                    ["Use a demo customer", "demo customers"],
+                    ["Use a sample customer", "sample customers"],
                     ["Check interest rates", "What is the interest rate?"],
                     [
                       "Compare repayments",
@@ -309,7 +312,7 @@ function App() {
                   ))}
                 </div>
               )}
-              {messages.map((msg, i) => (
+              {messages.filter(msg => msg.role !== "user" || !privateReceipt.test(msg.text)).map((msg, i) => (
                 <div key={i} className={"message " + msg.role}>
                   <span className="sender">
                     {msg.role === "user" ? "You" : "Lending assistant"}
@@ -340,7 +343,7 @@ function App() {
                   <span className="small-label">INCOME VERIFICATION</span>
                   <h3>Salary slip required</h3>
                   <a href={apiUrl + pending.sample_slip_url}>
-                    Download demo salary slip
+                    Download sample salary slip
                   </a>
                   <label>
                     Upload salary slip (PDF)
@@ -394,7 +397,7 @@ function App() {
         </div>
         <footer>
           <span>LendBot AI</span>
-          <span>Demo only · Simulated checks and approvals</span>
+          <span>Lending simulation · No real loans are issued</span>
         </footer>
       </main>
     </>

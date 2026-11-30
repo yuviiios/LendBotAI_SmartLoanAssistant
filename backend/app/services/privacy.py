@@ -1,6 +1,16 @@
 """Only the private workflow state contains applicant identifiers."""
 import re
 
+from app.nlp.applicant_slots import PROMPTS
+
+# Upgrade onboarding copy when restoring a chat saved by an older release.
+SAVED_PROMPTS = {
+    "What fictional applicant name should appear on the application?": PROMPTS["name"][1],
+    "What ten-digit fictional phone number should we use for the demo?": PROMPTS["phone"][1],
+    "What fictional street address should we use?": PROMPTS["address"][1],
+    "What is your demo PAN?": "What is your PAN?",
+}
+
 
 def redact(text, state):
     text = re.sub(r"\b([a-z]{2})[a-z]{3}\d{4}([a-z])\b", r"\1*******\2", text, flags=re.I)
@@ -13,7 +23,15 @@ def redact(text, state):
 
 
 def safe_history(history, state):
-    return [{"role": m["role"], "content": redact(m["content"], state)} for m in history]
+    result = []
+    for message in history:
+        content = message["content"]
+        if message["role"] == "assistant":
+            content = SAVED_PROMPTS.get(content, content)
+            content = content.replace("These are demo estimates. Say apply to use these terms.",
+                                      "Say “apply” when you’re ready to continue.")
+        result.append({"role": message["role"], "content": redact(content, state)})
+    return result
 
 
 def public_state(state):

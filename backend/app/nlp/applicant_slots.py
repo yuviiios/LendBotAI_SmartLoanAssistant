@@ -11,10 +11,10 @@ class ApplicantSlots(TypedDict, total=False):
 
 
 PROMPTS = {
-    "name": ("COLLECT_NAME", "What fictional applicant name should appear on the application?"),
+    "name": ("COLLECT_NAME", "What name should we put on your application?"),
     "purpose": ("COLLECT_PURPOSE", "What would you use the loan for?"),
-    "phone": ("DRAFT_PHONE", "What ten-digit fictional phone number should we use for the demo?"),
-    "address": ("DRAFT_ADDRESS", "What fictional street address should we use?"),
+    "phone": ("DRAFT_PHONE", "What’s your 10-digit phone number?"),
+    "address": ("DRAFT_ADDRESS", "What’s your street address?"),
 }
 LABELS = {
     "name": r"(?:my name(?: is| to)?|name\s*(?:is|to|:)|call me|i am called)",
