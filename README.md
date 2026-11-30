@@ -6,8 +6,13 @@ LendBot simulates a personal loan application for an Indian NBFC. In one chat, a
 
 ## Try an application
 
-- **Use a demo customer** to try one of [10 preset profiles](backend/app/services/customers.csv). For a salary-slip example, request ₹3,00,000 with PAN `ABCDE1234F`, monthly income ₹60,000 and a 24-month tenure. Confirm phone `0000000001` and address `11 Demo Lane`, then download and upload the sample payslip.
-- **Use my own profile** to enter a fictional name, phone, address, salary, credit score and pre-approved limit. Use those contact details again when prompted for KYC. Both paths use the same lending rules.
+Type “Can I afford a loan with a 30k salary?” and then “1 lakh for education”. Compare monthly repayments, select a tenure and say “apply” when ready. Use fictional details throughout. You can supply several details together, pause for a question or correct a field before confirming. After confirmation the existing underwriting graph handles simulated KYC, credit checks, document requests and the demo letter.
+
+**Preset customers.** Select “Use a demo customer” and type a customer ID, or supply a preset demo PAN. The ten fictional records remain available in [the fixture directory](backend/app/services/customers.csv). For the salary-slip scenario use C001, request ₹3,00,000 over 24 months, then confirm the fixture’s registered phone and address.
+
+**New fictional applicants.** The simulator uses a versioned hash of the fictional PAN to generate a repeatable bureau score, offer limit and separate payroll fixture. Reported income drives affordability estimates. A payroll amount becomes verified evidence only when the document step accepts the sample slip. Contact matching for new applicants uses their session-scoped simulated CRM record. All figures and identity checks are fictional.
+
+**Developer scenarios.** For controlled test cases, set a private server-side `LENDBOT_SCENARIO_KEY` and send it in the `X-Demo-Key` header with the first `POST /api/chat` request containing a `profile`. The existing profile contract accepts synthetic score, limit and payroll values. The override is disabled by default. Keep the key out of frontend builds. See [scenario tests](backend/tests/test_custom_profile.py) for examples.
 
 ## Architecture and stack
 

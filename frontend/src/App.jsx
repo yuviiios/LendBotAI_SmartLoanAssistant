@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from "react";
-import CustomProfile from "./CustomProfile";
 import ApplicationPanel from "./ApplicationPanel";
 import { applicationView } from "./applicationView";
 import "./App.css";
@@ -15,8 +14,6 @@ function App() {
   const [apiUrl, setApiUrl] = useState(defaultApi);
   const [accessError, setAccessError] = useState("");
   const [messages, setMessages] = useState([]);
-  const [showProfile, setShowProfile] = useState(false);
-  const [profileError, setProfileError] = useState("");
   const [input, setInput] = useState("");
   const [sessionId, setSessionId] = useState(
     () => sessionStorage.getItem("lendbot-session") || crypto.randomUUID(),
@@ -140,13 +137,12 @@ function App() {
     setTheme((prev) => (prev === "light" ? "dark" : "light"));
   }
 
-  async function sendMessage(message = input, profile = null) {
+  async function sendMessage(message = input) {
     if (!message.trim() || isLoading || sending.current) return;
     sending.current = true;
 
     const userMessage = { role: "user", text: message };
 
-    setProfileError("");
     setInput("");
     setIsLoading(true);
 
@@ -157,7 +153,6 @@ function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           session_id: sessionId,
-          ...(profile ? { profile } : {}),
           revision: revision.current,
           message,
           campaign: ["education", "travel"].includes(
@@ -181,12 +176,9 @@ function App() {
         throw new Error(
           typeof data.detail === "string"
             ? data.detail
-            : profile && response.status === 422
-              ? "Check the profile details. Enter a name, a street address and valid numbers."
-              : "Chat request failed.",
+            : "Chat request failed.",
         );
       revision.current = data.revision;
-      setShowProfile(false);
 
       setMessages((prev) => [
         ...prev,
@@ -205,8 +197,7 @@ function App() {
         setSanctionUrl(data.sanction_letter_url);
       }
     } catch (error) {
-      if (profile) setProfileError(error.message);
-      else setMessages((prev) => [...prev, { role: "bot", text: error.message }]);
+      setMessages((prev) => [...prev, { role: "bot", text: error.message }]);
     } finally {
       sending.current = false;
       setIsLoading(false);
@@ -216,8 +207,6 @@ function App() {
   function resetChat() {
     setAccessError("");
     setApiUrl(defaultApi);
-    setShowProfile(false);
-    setProfileError("");
     sessionStorage.removeItem("lendbot-view-" + sessionId);
     setView(applicationView());
     setMessages([]);
@@ -294,22 +283,15 @@ function App() {
                 <span className="small-label">LENDING ASSISTANT</span>
                 <h3>How can I help you today?</h3>
                 <p>
-                  Tell me what you’re planning and how much you’d like to
-                  borrow. I can help you compare monthly repayments and check
-                  eligibility.
+                  Tell me how much you’d like to borrow, or ask what you could afford.
+                  Use fictional details if you decide to apply. All checks are simulated.
                 </p>
               </div>
-              {showProfile && (
-                <CustomProfile busy={isLoading} error={profileError}
-                  onStart={(profile) => sendMessage("Start my custom simulation", profile)}
-                  onCancel={() => setShowProfile(false)} />
-              )}
               {accessError && <p role="alert">{accessError}</p>}
-              {!accessError && !messages.length && !showProfile && (
+              {!accessError && !messages.length && (
                 <div className="starters">
-                  <button disabled={isLoading} onClick={() => setShowProfile(true)}>Use my own profile</button>
                   {[
-                    ["Use a demo customer", "Hello"],
+                    ["Use a demo customer", "demo customers"],
                     ["Check interest rates", "What is the interest rate?"],
                     [
                       "Compare repayments",
@@ -335,9 +317,16 @@ function App() {
                   <div>{msg.text.replace(/\*\*(.*?)\*\*/g, "$1")}</div>
                 </div>
               ))}
+              {!accessError && !isLoading && view.options.length > 0 && (
+                <div className="starters" aria-label="Repayment options">
+                  {view.options.map(months =>
+                    <button key={months} onClick={() => sendMessage(months + " months")}>{months} months</button>)}
+                  <button onClick={() => sendMessage("apply")}>Start application</button>
+                </div>
+              )}
               {!accessError && view.review && !isLoading && (
                 <div className="starters" aria-label="Application actions">
-                  {(view.editing ? ["Keep current terms"] : ["Change tenure", "Compare options", "Confirm application"]).map(action =>
+                  {(view.editing ? ["Keep current terms"] : ["Change tenure", "Edit details", "Compare options", "Confirm application"]).map(action =>
                     <button key={action} onClick={() => sendMessage(action)}>{action}</button>)}
                 </div>
               )}
@@ -394,9 +383,9 @@ function App() {
                 placeholder="Type your message..."
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                disabled={Boolean(accessError) || isLoading || showProfile}
+                disabled={Boolean(accessError) || isLoading}
               />
-              <button type="submit" disabled={Boolean(accessError) || showProfile || isLoading || !input.trim()}>
+              <button type="submit" disabled={Boolean(accessError) || isLoading || !input.trim()}>
                 Send <span aria-hidden="true">↑</span>
               </button>
             </form>

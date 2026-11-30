@@ -1,0 +1,59 @@
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.nlp.applicant_slots import applicant_slots
+from app.services.applications import load_application
+
+
+def test_contact_extraction_preserves_separate_financial_values():
+    values, terms = applicant_slots(
+        "my name is Demo User, address is 12 Demo Lane, phone is 0000000012, salary is 30k", None)
+    assert values == dict(name="Demo User", address="12 Demo Lane", phone="0000000012")
+    assert "30k" in terms and "12 Demo" not in terms
+
+
+def test_form_free_application_and_restored_pending_action():
+    client = TestClient(app)
+    session = str(uuid4())
+    revision = 0
+
+    def turn(msg):
+        nonlocal revision
+        response = client.post("/api/chat", json=dict(session_id=session, revision=revision, message=msg))
+        assert response.status_code == 200, response.text
+        revision = response.json()["revision"]
+        return response.json()
+
+    assert "How much" in turn("Can I afford a loan with a 30k salary?")["reply"]
+    first = turn("I need 1 lakh for education")
+    assert "stated income" in first["reply"] and "PAN" not in first["reply"]
+    assert first["state"]["comparison_months"] == [24, 36]
+    turn("24 months")
+    assert "PAN" in turn("apply")["reply"]
+    turn("what is the rate?")
+    result = turn("SYNTH1234X, my name is Demo Applicant, phone is 0000000012")
+    assert result["state"]["stage"] == "DRAFT_ADDRESS"
+    assert "Demo Applicant" not in result["user_message"]
+    saved = client.get("/api/chat/" + session).json()
+    assert saved["state"]["stage"] == "DRAFT_ADDRESS"
+    assert "Application Summary" in turn("12 Demo Road")["reply"]
+    result = turn("change purpose to travel")
+    assert "travel" in result["reply"]
+    submitted = turn("yes")["state"]["decision"]
+    record = load_application(submitted["application_id"])
+    assert record["inputs"]["purpose"] == "travel"
+    assert record["inputs"]["monthly_income"] == 30000
+    assert record["inputs"]["profile"]["monthly_salary"] != 30000
+    assert record["inputs"]["profile"]["pan"] == "SYNTH1234X"
+    assert turn("yes")["state"]["decision"]["application_id"] == submitted["application_id"]
+
+
+def test_preset_commands_are_optional():
+    client = TestClient(app)
+    session = str(uuid4())
+    def send(message):
+        return client.post("/api/chat", json=dict(session_id=session, message=message)).json()
+    assert "C001" in send("demo customers")["reply"]
+    assert send("C001")["state"]["stage"] == "COLLECT_INCOME"

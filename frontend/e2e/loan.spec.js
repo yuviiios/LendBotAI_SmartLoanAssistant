@@ -13,7 +13,7 @@ async function say(page, message, reply) {
 async function apply(page, {pan, amount, phone, address, expected}) {
   await page.goto("/?campaign=education");
   await say(page, "Hello", "education");
-  await say(page, "I need " + amount + " for course fees", "PAN");
+  await say(page, "I need " + amount + " for course fees", "estimated EMI");
   await say(page, pan, "income");
   await say(page, "60000", "36 months");
   await say(page, "24 months", "Application Summary");
@@ -52,23 +52,19 @@ test("instant approval", async ({page}) => {
   await expect(page.getByRole("link", {name: "Download Letter"})).toBeVisible();
 });
 
-test("custom profile creates its own offer and sanction letter", async ({page}) => {
+test("a first-time applicant compares, edits and completes everything in chat", async ({page}) => {
   await page.goto("/");
-  await page.getByRole("button", {name: "Use my own profile"}).click();
-  for (const [label, value] of [
-    ["Applicant name", "Sample Applicant"], ["Demo phone", "0000000012"],
-    ["Demo street address", "12 Sample Road"], ["Monthly take-home salary", "65000"],
-    ["Simulated credit score", "715"], ["Simulated pre-approved limit", "110000"],
-  ]) {
-    await page.getByLabel(label).fill(value);
-  }
-  await page.getByRole("button", {name: "Start custom application"}).click();
-  await expect(page.locator(".message.bot").last()).toContainText("How much");
-  await say(page, "105000", "36 months");
-  await say(page, "24 months", "Application Summary");
-  await say(page, "yes", "phone");
-  await say(page, "0000000012", "street address");
-  await say(page, "12 Sample Road", "approved");
+  await say(page, "Can I afford a loan with a 30k salary?", "How much");
+  await say(page, "I need 1 lakh for education", "stated income");
+  await page.getByRole("button", {name: "24 months", exact: true}).click();
+  await expect(page.locator(".message.bot").last()).toContainText("24 months at");
+  await page.getByRole("button", {name: "Start application"}).click();
+  await expect(page.locator(".message.bot").last()).toContainText("PAN");
+  await say(page, "SYNTH1234X, my name is Sample Applicant", "phone");
+  await page.reload();
+  await say(page, "phone is 0000000012, address is 12 Sample Road", "Application Summary");
+  await say(page, "change tenure to 36 months", "36 months at");
+  await say(page, "yes", "simulated loan was approved");
   await page.reload();
   await expect(page.getByRole("link", {name: "Download Letter"})).toBeVisible();
 });
@@ -81,7 +77,7 @@ test("low score rejection", async ({page}) => {
 
 test("changing tenure survives refresh and updates the progress panel", async ({ page }) => {
   await page.goto("/");
-  await say(page, "Need 2 lakh", "PAN");
+  await say(page, "Need 2 lakh", "estimated EMI");
   await say(page, "ABCDE1234F", "income");
   await say(page, "23k", "36 months");
   await say(page, "12 months", "Application Summary");
@@ -101,14 +97,14 @@ test("changing tenure survives refresh and updates the progress panel", async ({
 
 test("lost ownership blocks the stale chat and New Chat can greet and resume", async ({ page, context }) => {
   await page.goto("/");
-  await say(page, "Hello", "PAN");
+  await say(page, "Hello", "borrow");
   await context.clearCookies();
   await page.reload();
   await expect(page.getByRole("alert")).toContainText("Select New Chat");
   await expect(page.getByPlaceholder("Type your message...")).toBeDisabled();
   await page.getByRole("button", { name: "New Chat" }).click();
-  await say(page, "Hello", "PAN");
-  await say(page, "Need 2 lakh", "PAN");
+  await say(page, "Hello", "borrow");
+  await say(page, "Need 2 lakh", "estimated EMI");
   await page.reload();
   await expect(page.getByRole("log")).toContainText("Need 2 lakh");
 });

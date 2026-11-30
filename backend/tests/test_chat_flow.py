@@ -27,7 +27,7 @@ class TestFullFlow:
 
         # Step 1: Greeting
         result = await chat_agent.handle_message("hello", state, history)
-        assert "PAN" in result["reply"]
+        assert "borrow" in result["reply"] and "PAN" not in result["reply"]
         state = result["state"]
         history.append({"role": "user", "content": "hello"})
         history.append({"role": "assistant", "content": result["reply"]})
@@ -228,7 +228,7 @@ class TestConversationMemory:
         await chat_agent.handle_message("cancel", state)
         assert state["stage"] == "CANCELLED"
         await chat_agent.handle_message("start again", state)
-        assert state["stage"] == "COLLECT_PAN" and "loan_amount" not in state
+        assert state["stage"] == "CONSULTATION" and "loan_amount" not in state
 
     @pytest.mark.asyncio
     async def test_question_interrupts_edit_and_previous_value_is_restored(self, chat_agent):

@@ -1,3 +1,5 @@
+from app.nlp.applicant_slots import applicant_slots, ApplicantSlots, PROMPTS
+from app.services.customer_directory import customers_by_pan, simulated_profile, use_profile
 from app.services.applications import load_application
 import re
 from uuid import uuid4
@@ -19,8 +21,29 @@ FIELDS = {
 ALIASES = {"pan": "pan", "income": "monthly_income", "salary": "monthly_income",
            "loan amount": "loan_amount", "amount": "loan_amount", "tenure": "tenure_months",
            "duration": "tenure_months", "tenur": "tenure_months"}
+ALIASES.update({key: key for key in PROMPTS})
+DRAFT_FIELDS = {key: FIELDS[key] for key in ("loan_amount", "monthly_income", "tenure_months", "pan")}
+DRAFT_FIELDS.update(PROMPTS)
 EDIT_PROMPT = "What would you like to change — PAN, income, loan amount, or tenure?"
 CONFIRM = re.compile(r"(yes|yep|yeah|haan|ok|okay|sure|confirm(?: application)?|proceed)( please)?[.!]?", re.I)
+
+
+class ChatState(ApplicantSlots, total=False):
+    stage: str
+    journey: Literal["preset", "personal"]
+    editing: str
+    pan: str
+    monthly_income: float
+    loan_amount: float
+    tenure_months: int
+    annual_rate: float
+    estimated_emi: float
+    comparison_months: list[int]
+    human_confirmed: bool
+    submission_key: str
+    application_id: str
+    profile: dict
+    decision: dict
 
 
 class QuestionTopic(BaseModel):
@@ -59,18 +82,19 @@ class ChatAgent:
         return "I can explain interest rates, fees, EMI or prepayment. Which would help?"
 
     async def handle_message(
-        self, message: str, state: Dict[str, Any], history: List[Dict] = None
+        self, message: str, state: ChatState, history: List[Dict] = None
     ) -> Dict[str, Any]:
         state = state if state is not None else {}
-        state.setdefault("stage", "COLLECT_PAN")
+        state.setdefault("stage", "CONSULTATION")
         for old, field in (("requested_amount", "loan_amount"), ("requested_tenure", "tenure_months")):
             if old in state:
                 state.setdefault(field, state.pop(old))
         history = history or []
         stage = state.get("stage", "COLLECT_PAN")
 
+        required = DRAFT_FIELDS if state.get("journey") == "personal" else FIELDS
         if stage in ("COLLECT_PHONE", "COLLECT_ADDRESS", "PROCESSING", "HUMAN_REVIEW"):
-            missing = next((step for key, (step, _) in FIELDS.items() if not state.get(key)), None)
+            missing = next((step for key, (step, _) in required.items() if not state.get(key)), None)
             if missing:
                 state.pop("human_confirmed", None)
                 state["stage"] = stage = missing
@@ -142,7 +166,7 @@ class ChatAgent:
             state.update(address=message.strip(), stage="PROCESSING")
             return await self.handle_message("", state, history)
 
-        if stage in {value[0] for value in FIELDS.values()} | {"HUMAN_REVIEW"}:
+        if stage in {value[0] for value in DRAFT_FIELDS.values()} | {"CONSULTATION", "HUMAN_REVIEW"}:
             return await self._draft(message, state, intent, history)
 
         if stage == "AWAITING_SALARY_SLIP":
@@ -201,7 +225,7 @@ class ChatAgent:
             try:
                 decision = await self.master_agent.process_loan_application(
                     request_key=state.setdefault("submission_key", str(uuid4())),
-                    phone=state.get("phone", ""), address=state.get("address", ""),
+                    phone=state.get("phone", ""), address=state.get("address", ""), purpose=state.get("purpose"),
                     pan=state["pan"], loan_amount=state["loan_amount"],
                     monthly_income=state["monthly_income"], tenure_months=state["tenure_months"],
                 )
@@ -243,15 +267,20 @@ class ChatAgent:
                 line += " This may leave too little for other expenses."
         return line
 
-    def _show_review_summary(self, state, history):
+    def _update_estimate(self, state):
         amount, months = state["loan_amount"], state["tenure_months"]
         rate = self.master_agent.sales_agent.supported_products["personal_loan"]["interest_rate"]
         state["estimated_emi"] = self.master_agent.credit_agent.calculate_emi(amount, rate, months)
         state["annual_rate"] = rate
+
+    def _show_review_summary(self, state, history):
+        self._update_estimate(state)
+        amount, months = state["loan_amount"], state["tenure_months"]
         pan = state["pan"]
         return {"reply": (
             f"Application Summary — Please Review\nPAN: {pan[:2]}*******{pan[-1]}\n"
             f"Monthly income: ₹{state['monthly_income']:,.0f}\nLoan amount: ₹{amount:,.0f}\n"
+            + (f"Purpose: {state['purpose']}\n" if state.get("purpose") else "")
             + self._quote(amount, months, state["monthly_income"]) + "\n" + self._fees(amount)
             + "\nConfirm these terms with ‘yes’, or say what you would like to change."), "state": state}
 
@@ -266,14 +295,28 @@ class ChatAgent:
 
         stage = state["stage"]
         pending = state.get("editing")
-        context = FIELDS[pending][0] if pending in FIELDS else stage
+        context = DRAFT_FIELDS[pending][0] if pending in DRAFT_FIELDS else stage
         words = message.strip().lower().rstrip(".!")
         field = ALIASES.get(re.sub(r"^(?:change|edit|update) (?:my |the )?", "", words))
+        if stage == "CONSULTATION" and words in ("use a demo customer", "demo customers"):
+            return respond("Choose a fictional customer by typing their ID. " +
+                           ", ".join(f"{r.customer_id} ({r.name})" for r in customers_by_pan().values()))
+        if stage == "CONSULTATION" and re.fullmatch(r"(?:use demo )?c\d{3}", words):
+            record = next((r for r in customers_by_pan().values() if r.customer_id.lower() == words[-4:]), None)
+            if not record:
+                return respond("Type ‘demo customers’ to see the available profiles.")
+            state.update(pan=record.pan, journey="preset", stage="COLLECT_INCOME")
+            stage = state["stage"]
+            message = words = ""
         question = "?" in words or "compare" in words or words.startswith(("what if", "compare", "can i afford"))
         budget = re.search(r"(?:emi|monthly payment|monthly instalment)\s*(?:under|below|of|around|up to)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\b", words)
-        terms = message
+        detail_slot = next((k for k, (step, _) in PROMPTS.items() if step == stage), None)
+        try:
+            details, terms = applicant_slots(message, None if question or field else pending or detail_slot)
+        except ValueError as error:
+            return respond(str(error))
         if budget:
-            terms = words[:budget.start()] + words[budget.end():]
+            terms = terms.lower().replace(budget[0], " ", 1)
         comparison_tenures = []
         if question:
             pair = re.search(r"\b(\d+)\s*(?:months?\s*)?(?:or|and|vs\.?|versus)\s*(\d+)\s*months?\b", terms, re.I)
@@ -283,10 +326,14 @@ class ChatAgent:
         e = self.entity_extractor.extract(terms, context.lower())
         updates = {k: v for k, v in dict(pan=e.pan, monthly_income=e.income, loan_amount=e.amount,
                                          tenure_months=e.tenure_months).items() if v is not None}
+        updates.update(details)
         if e.raw_matches.get("ambiguous"):
             return respond("I heard two values for the same field. Which one should I use?")
         if "monthly_income" in updates and not 0 < updates["monthly_income"] <= 1e10:
             return respond("Please supply a positive monthly income up to ₹10 billion.")
+        applying = bool(re.search(r"\b(?:apply|start (?:my |an? )?application)\b", words)) and not question
+        if words in ("yes", "proceed") and stage == "CONSULTATION" and state.get("loan_amount"):
+            applying = True
         if question or (intent == Intent.ASK_QUESTION and not field and not updates):
             amount = updates.get("loan_amount", state.get("loan_amount") or state.get("consultation", {}).get("loan_amount"))
             income = updates.get("monthly_income", state.get("monthly_income") or state.get("consultation", {}).get("monthly_income"))
@@ -297,12 +344,20 @@ class ChatAgent:
                     if check["status"] == "INVALID":
                         return respond(" ".join(check["reasons"]))
                 comparison = "\n".join(self._quote(amount, n, income) for n in choices)
-                if stage == "COLLECT_PAN" and not state.get("pan"):
-                    state["consultation"] = {"loan_amount": amount, "monthly_income": income,
-                                             "tenure_months": e.tenure_months}
+                if stage == "CONSULTATION":
+                    state.update(loan_amount=amount, comparison_months=choices)
+                    if income:
+                        state["monthly_income"] = income
+                    if e.tenure_months:
+                        state["tenure_months"] = e.tenure_months
+                    if state.get("tenure_months"):
+                        self._update_estimate(state)
                     return respond(comparison + "\n" + self._fees(amount) + " These are demo estimates. Say apply to use these terms.")
                 return respond(comparison + " Your application terms are unchanged.")
-            return respond(self._answer_question(message, history) + (" " + FIELDS[pending][1] if pending in FIELDS else ""))
+            if stage == "CONSULTATION" and "afford" in words and income:
+                state["monthly_income"] = income
+                return respond("I can compare repayments against your stated income. How much would you like to borrow?")
+            return respond(self._answer_question(message, history) + (" " + DRAFT_FIELDS[pending][1] if pending in DRAFT_FIELDS else ""))
         if words == "apply" and state.get("consultation"):
             updates.update({k: v for k, v in state.pop("consultation").items() if v is not None})
         if stage == "HUMAN_REVIEW" and not pending and words.isdigit():
@@ -312,6 +367,8 @@ class ChatAgent:
         if field:
             state["editing"] = field
             old = state.get(field)
+            if field in ("phone", "name", "address"):
+                old = None
             if field == "pan" and old:
                 old = old[:2] + "*******" + old[-1]
             if field == "tenure_months" and old:
@@ -321,52 +378,79 @@ class ChatAgent:
         if words in ("resume", "keep current terms", "never mind"):
             state.pop("editing", None)
             pending = None
-        if words in ("no", "nope", "nah", "change it", "edit") or (intent == Intent.MODIFY and not updates):
+        if words in ("no", "nope", "nah", "change it", "edit", "edit details") or (intent == Intent.MODIFY and not updates):
             state["editing"] = "choose"
-            return respond(EDIT_PROMPT)
+            return respond(EDIT_PROMPT + (" You can also edit name, purpose, phone or address." if state.get("journey") == "personal" else ""))
         if words == "the previous one":
-            if pending in FIELDS and pending in state.get("previous", {}):
+            if pending in DRAFT_FIELDS and pending in state.get("previous", {}):
                 updates = {pending: state["previous"][pending]}
             else:
                 return respond("Which previous value do you mean — income, loan amount or tenure?")
-        if pending in FIELDS and len(updates) == 1 and pending not in updates:
-            return respond(FIELDS[pending][1])
-        if pending in FIELDS and not updates:
-            return respond(FIELDS[pending][1])
+        if pending in DRAFT_FIELDS and len(updates) == 1 and pending not in updates:
+            return respond(DRAFT_FIELDS[pending][1])
+        if pending in DRAFT_FIELDS and not updates:
+            return respond(DRAFT_FIELDS[pending][1])
         if pending == "pan" and not e.pan:
             return respond("Please enter a demo PAN with five letters, four digits and one letter.")
         if stage == "HUMAN_REVIEW" and not pending and CONFIRM.fullmatch(words):
             state.update(human_confirmed=True, stage="COLLECT_PHONE")
+            if state.get("journey") == "personal":
+                profile = simulated_profile(**{key: state[key] for key in ("pan", "name", "phone", "address")})
+                state.update(profile=profile.model_dump(), stage="PROCESSING")
+                with use_profile(state["profile"]):
+                    return await self.handle_message("", state, history)
             if state.get("phone") and state.get("address"):
                 state["stage"] = "PROCESSING"
                 return await self.handle_message("", state, history)
             return respond("What phone is registered on your demo CRM profile?")
         if intent == Intent.FRUSTRATED and not updates:
             return respond("I understand this is frustrating. Your details are saved. How can I help?")
-        if not updates and stage == "COLLECT_PAN" and intent == Intent.GREETING:
-            return respond(f"Welcome! How much would you like to borrow for your {state.get('campaign', 'personal loan')}? You can also start with your demo PAN.")
+        if not updates and stage == "CONSULTATION" and intent == Intent.GREETING:
+            return respond(f"Welcome! How much would you like to borrow for your {state.get('campaign', 'personal loan')}? I can compare monthly repayments.")
         if updates.keys() & {"loan_amount", "tenure_months"}:
             check = self.master_agent.validate_loan_params(updates.get("loan_amount", state.get("loan_amount", 100000)),
                                                           updates.get("tenure_months", state.get("tenure_months", 24)))
             if check["status"] == "INVALID":
                 return respond(" ".join(check["reasons"]))
         if "pan" in updates and updates["pan"] != state.get("pan"):
-            if state.get("profile"):
+            if state.get("profile") and state.get("journey") != "personal":
                 return respond("Your demo profile has a fixed PAN. Start a new chat to change profiles.")
-            state.pop("phone", None)
-            state.pop("address", None)
+            if updates["pan"] in customers_by_pan():
+                state["journey"] = "preset"
+                state.pop("phone", None)
+                state.pop("address", None)
+            else:
+                state["journey"] = "personal"
+            state.pop("profile", None)
         if budget and not question:
             state["target_emi"] = float(budget[1].replace(",", "")) * (1000 if budget[2] else 1)
         if updates:
             if any(state.get(key) != value for key, value in updates.items()):
                 state.pop("submission_key", None)
             for key, value in updates.items():
-                if key != "pan" and key in state and value != state[key]:
+                if key in ("monthly_income", "loan_amount", "tenure_months") and key in state and value != state[key]:
                     state.setdefault("previous", {})[key] = state[key]
             state.update(updates)
             state.pop("editing", None)
             state.pop("human_confirmed", None)
-        for key, (next_stage, prompt) in FIELDS.items():
+        if stage == "CONSULTATION" and not (applying or state.get("journey") == "preset"):
+            amount = state.get("loan_amount")
+            if not amount:
+                return respond("How much would you like to borrow? I can compare monthly repayments.")
+            months = state.get("tenure_months")
+            choices = [months] if months else [24, 36]
+            state["comparison_months"] = list(dict.fromkeys([24, 36, *choices]))
+            if months:
+                self._update_estimate(state)
+            return respond("\n".join(self._quote(amount, n, state.get("monthly_income")) for n in choices) +
+                           "\n" + self._fees(amount) + " Choose a tenure, or say ‘apply’ to start a demo application.")
+        if state.get("loan_amount") and state.get("tenure_months"):
+            self._update_estimate(state)
+        if applying and stage == "CONSULTATION":
+            state.setdefault("journey", "personal")
+        state.pop("comparison_months", None)
+        required = DRAFT_FIELDS if state.get("journey") == "personal" else FIELDS
+        for key, (next_stage, prompt) in required.items():
             if not state.get(key):
                 state["stage"] = next_stage
                 if next_stage == "COLLECT_TENURE":

@@ -98,7 +98,7 @@ export default function ApplicationPanel({ view }) {
       </section>
       {(emi != null || score != null || approved) && (
         <section className="financial panel">
-          <h2>{view.review ? "Repayment estimate" : "Decision summary"}</h2>
+          <h2>{(view.review || view.options.length > 0) ? "Repayment estimate" : "Decision summary"}</h2>
           <dl>
             {approved && (
               <>
@@ -108,7 +108,7 @@ export default function ApplicationPanel({ view }) {
             )}
             {score != null && (
               <>
-                <dt>Credit score</dt>
+                <dt>Simulated credit score</dt>
                 <dd>{score} / 900</dd>
               </>
             )}

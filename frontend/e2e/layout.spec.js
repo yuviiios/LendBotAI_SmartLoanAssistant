@@ -19,6 +19,6 @@ for (const width of [390, 1280]) {
       fullPage: true,
     });
     await page.getByRole("button", { name: "Use a demo customer" }).click();
-    await expect(page.locator(".message.bot").last()).toContainText("PAN");
+    await expect(page.locator(".message.bot").last()).toContainText("C001");
   });
 }

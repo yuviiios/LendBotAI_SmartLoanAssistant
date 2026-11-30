@@ -1,11 +1,14 @@
+from app.nlp.applicant_slots import LABEL
 from app.services.access import principal
 from app.services.privacy import redact, safe_history, public_state
 from time import perf_counter
 import asyncio
+import os
+from secrets import compare_digest
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid5
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.logger import StructuredLogger
@@ -27,7 +30,11 @@ class ChatRequest(BaseModel):
 
 
 @router.post("/chat")
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
+    if req.profile:
+        key = os.getenv("LENDBOT_SCENARIO_KEY", "")
+        if not key or not compare_digest(key.encode(), x_demo_key.encode()):
+            raise HTTPException(403, "Developer scenarios are disabled for this request.")
     started = perf_counter()
     sessions = get_session_store()
     try:
@@ -37,8 +44,11 @@ def chat(req: ChatRequest):
             state["campaign"] = req.campaign
         # Replaying a confirmed turn after a crash reopens the same application.
         state.setdefault("submission_key", str(uuid5(NAMESPACE_URL, f"{req.session_id}/{row['revision']}")))
-        content = ("[contact detail supplied]" if state.get("stage") in ("COLLECT_PHONE", "COLLECT_ADDRESS")
-                   else redact(req.message, state))
+        private_reply = state.get("stage") in ("COLLECT_PHONE", "COLLECT_ADDRESS", "COLLECT_NAME",
+                                               "DRAFT_PHONE", "DRAFT_ADDRESS")
+        private_label = any(match.lastgroup in ("name", "address", "phone") for match in LABEL.finditer(req.message))
+        content = ("[applicant details supplied]" if private_reply or private_label or
+                   state.get("editing") in ("name", "phone", "address") else redact(req.message, state))
         history = safe_history(row["history"], state) + [{"role": "user", "content": content}]
         try:
             if req.profile:
@@ -54,6 +64,8 @@ def chat(req: ChatRequest):
             sessions.finish(req.session_id, owner)
             raise
         result["state"]["owner_digest"] = row["state"].get("owner_digest") or principal.get()
+        content = redact(content, result["state"])
+        history[-1]["content"] = content
         history.append({"role": "assistant", "content": result["reply"]})
         revision = row["revision"] + 1
         sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)

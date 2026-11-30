@@ -69,11 +69,13 @@ class MasterAgent:
         monthly_income: float,
         is_preapproved: bool = False,
         request_key: str | None = None,
-        phone: str = "", address: str = "",
+        phone: str = "", address: str = "", purpose: str | None = None,
     ) -> Dict[str, Any]:
 
         inputs = dict(owner_digest=principal.get(), phone=phone, address=address, pan=pan.strip().upper(), loan_amount=loan_amount,
                       tenure_months=tenure_months, monthly_income=monthly_income)
+        if purpose:
+            inputs["purpose"] = purpose
         if profile := active_profile.get():
             inputs["profile"] = profile.model_dump()
         row = open_application(inputs, request_key)
