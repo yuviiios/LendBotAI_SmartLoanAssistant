@@ -3,6 +3,7 @@ from app.services.access import principal
 from app.services.privacy import redact, safe_history, public_state
 from time import perf_counter
 import asyncio
+import re
 import os
 from secrets import compare_digest
 from typing import Literal
@@ -29,6 +30,20 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
 
 
+def resume_chat(row):
+    state, history = row["state"], row["history"]
+    if state.get("stage") == "COLLECT_PURPOSE":
+        prompt = get_chat_agent().resume_optional_purpose(state)
+        if prompt and history and history[-1]["role"] == "assistant":
+            if (len(history) >= 3 and state.get("name") and
+                    history[-3]["content"] in ("What name should we put on your application?",
+                                               "What fictional applicant name should appear on the application?") and
+                    history[-2]["content"] == "[applicant details supplied]"):
+                history[-2] = {"role": "user", "content": state["name"]}
+            history[-1] = {"role": "assistant", "content": prompt}
+    return row
+
+
 @router.post("/chat")
 def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
     if req.profile:
@@ -39,6 +54,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
     sessions = get_session_store()
     try:
         row, owner = sessions.begin(req.session_id, req.revision)
+        resume_chat(row)
         state = row["state"]
         if req.campaign and row["revision"] == 0:
             state["campaign"] = req.campaign
@@ -64,7 +80,17 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             sessions.finish(req.session_id, owner)
             raise
         result["state"]["owner_digest"] = row["state"].get("owner_digest") or principal.get()
-        content = redact(content, result["state"])
+        draft = result["state"]
+        if content == "[applicant details supplied]":
+            # Echo only accepted identity fields included in this turn, even for mixed messages.
+            parts = []
+            if draft.get("pan") and draft["pan"] in req.message.upper():
+                parts.append(redact(draft["pan"], {}))
+            if draft.get("name") and re.search(r"\b" + re.escape(draft["name"]) + r"\b", req.message, re.I):
+                parts.append(draft["name"])
+            if parts:
+                content = " · ".join(parts)
+        content = redact(content, draft, show_name=True)
         history[-1]["content"] = content
         history.append({"role": "assistant", "content": result["reply"]})
         revision = row["revision"] + 1
@@ -78,13 +104,13 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
 
 @router.get("/chat/history/{session_id}")
 def get_chat_history(session_id: str):
-    row = get_session_store().snapshot(session_id)
+    row = resume_chat(get_session_store().snapshot(session_id))
     return {"session_id": session_id, "messages": safe_history(row["history"], row["state"])}
 
 
 @router.get("/chat/{session_id}")
 def restore_chat(session_id: str):
-    row = get_session_store().snapshot(session_id)
+    row = resume_chat(get_session_store().snapshot(session_id))
     state, history = row["state"], row["history"]
     decision = state.get("decision", {})
     if state.get("application_id"):
@@ -102,3 +128,11 @@ def restore_chat(session_id: str):
         if decision.get("result", {}).get("status") not in ("HOLD", "CANCELLED"):
             view["stage"] = "DONE"
     return {"history": safe_history(history, state), "state": view, "decision": decision, "revision": row["revision"]}
+
+
+@router.get("/chat/{session_id}/pan")
+def reveal_current_pan(session_id: str):
+    pan = get_session_store().snapshot(session_id)["state"].get("pan")
+    if not pan:
+        raise HTTPException(404, "PAN unavailable")
+    return {"pan": pan}

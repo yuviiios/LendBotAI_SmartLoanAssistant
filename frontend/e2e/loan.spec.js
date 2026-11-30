@@ -55,17 +55,22 @@ test("instant approval", async ({page}) => {
 test("a first-time applicant compares, edits and completes everything in chat", async ({page}) => {
   await page.goto("/");
   await say(page, "Can I afford a loan with a 30k salary?", "How much");
-  await say(page, "I need 1 lakh for education", "stated income");
+  await say(page, "I need 1 lakh", "stated income");
   await page.getByRole("button", {name: "24 months", exact: true}).click();
   await expect(page.locator(".message.bot").last()).toContainText("24 months at");
   await page.getByRole("button", {name: "Start application"}).click();
   await expect(page.locator(".message.bot").last()).toContainText("PAN");
-  await say(page, "SYNTH1234X, my name is Sample Applicant", "phone");
+  await say(page, "SYNTH1234X", "name");
+  await say(page, "Sample Applicant", "phone");
+  await expect(page.locator(".message.user").last()).toContainText("Sample Applicant");
+  await page.getByRole("button", {name: "Show PAN"}).click();
+  await expect(page.getByRole("log")).toContainText("SYNTH1234X");
+  await page.getByRole("button", {name: "Hide PAN"}).click();
   await expect(page.getByRole("log")).not.toContainText("[applicant details supplied]");
   await page.reload();
   await expect(page.getByText("What’s your 10-digit phone number?")).toBeVisible();
   await expect(page.getByRole("log")).not.toContainText("[applicant details supplied]");
-  await expect(page.getByRole("log")).not.toContainText("Sample Applicant");
+  await expect(page.getByRole("log")).toContainText("Sample Applicant");
   await say(page, "phone is 0000000012, address is 12 Sample Road", "Application Summary");
   await say(page, "change tenure to 36 months", "36 months at");
   await say(page, "yes", "approved in this simulation");

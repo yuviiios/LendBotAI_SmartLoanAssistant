@@ -35,7 +35,7 @@ def test_form_free_application_and_restored_pending_action():
     turn("what is the rate?")
     result = turn("SYNTH1234X, my name is Demo Applicant, phone is 0000000012")
     assert result["state"]["stage"] == "DRAFT_ADDRESS"
-    assert "Demo Applicant" not in result["user_message"]
+    assert result["user_message"] == "SY*******X · Demo Applicant"
     saved = client.get("/api/chat/" + session).json()
     assert saved["state"]["stage"] == "DRAFT_ADDRESS"
     assert "Application Summary" in turn("12 Demo Road")["reply"]
@@ -71,3 +71,17 @@ def test_short_tenure_and_an_interruption_keep_volunteered_details():
     reply = send("apply")
     assert reply["state"]["stage"] == "COLLECT_PAN"
     assert (reply["state"]["loan_amount"], reply["state"]["tenure_months"]) == (200000, 24)
+
+
+def test_resume_previously_hidden_name_at_old_purpose_question():
+    from app.api.chat_routes import resume_chat
+
+    row = {"state": {"stage": "COLLECT_PURPOSE", "journey": "personal", "name": "Sample Applicant",
+                     "pan": "SYNTH1234X", "loan_amount": 100000, "tenure_months": 24, "monthly_income": 30000},
+           "history": [{"role": "assistant", "content": "What name should we put on your application?"},
+                       {"role": "user", "content": "[applicant details supplied]"},
+                       {"role": "assistant", "content": "What would you use the loan for?"}]}
+    resume_chat(row)
+    assert row["state"]["stage"] == "DRAFT_PHONE"
+    assert row["history"][-2]["content"] == "Sample Applicant"
+    assert "phone" in row["history"][-1]["content"]

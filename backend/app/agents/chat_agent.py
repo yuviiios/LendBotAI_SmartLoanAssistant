@@ -24,6 +24,7 @@ ALIASES = {"pan": "pan", "income": "monthly_income", "salary": "monthly_income",
 ALIASES.update({key: key for key in PROMPTS})
 DRAFT_FIELDS = {key: FIELDS[key] for key in ("loan_amount", "monthly_income", "tenure_months", "pan")}
 DRAFT_FIELDS.update(PROMPTS)
+REQUIRED_PERSONAL_FIELDS = {key: spec for key, spec in DRAFT_FIELDS.items() if key != "purpose"}
 EDIT_PROMPT = "What would you like to change — PAN, income, loan amount, or tenure?"
 CONFIRM = re.compile(r"(yes|yep|yeah|haan|ok|okay|sure|confirm(?: application)?|proceed)( please)?[.!]?", re.I)
 
@@ -92,7 +93,7 @@ class ChatAgent:
         history = history or []
         stage = state.get("stage", "COLLECT_PAN")
 
-        required = DRAFT_FIELDS if state.get("journey") == "personal" else FIELDS
+        required = REQUIRED_PERSONAL_FIELDS if state.get("journey") == "personal" else FIELDS
         if stage in ("COLLECT_PHONE", "COLLECT_ADDRESS", "PROCESSING", "HUMAN_REVIEW"):
             missing = next((step for key, (step, _) in required.items() if not state.get(key)), None)
             if missing:
@@ -272,6 +273,16 @@ class ChatAgent:
         rate = self.master_agent.sales_agent.supported_products["personal_loan"]["interest_rate"]
         state["estimated_emi"] = self.master_agent.credit_agent.calculate_emi(amount, rate, months)
         state["annual_rate"] = rate
+
+    def resume_optional_purpose(self, state):
+        if state.get("stage") != "COLLECT_PURPOSE" or state.get("editing") == "purpose":
+            return None
+        for key, (stage, prompt) in REQUIRED_PERSONAL_FIELDS.items():
+            if not state.get(key):
+                state["stage"] = stage
+                return prompt
+        state["stage"] = "HUMAN_REVIEW"
+        return self._show_review_summary(state, [])["reply"]
 
     def _show_review_summary(self, state, history):
         self._update_estimate(state)
@@ -468,7 +479,7 @@ class ChatAgent:
         if applying and stage == "CONSULTATION":
             state.setdefault("journey", "personal")
         state.pop("comparison_months", None)
-        required = DRAFT_FIELDS if state.get("journey") == "personal" else FIELDS
+        required = REQUIRED_PERSONAL_FIELDS if state.get("journey") == "personal" else FIELDS
         for key, (next_stage, prompt) in required.items():
             if not state.get(key):
                 state["stage"] = next_stage

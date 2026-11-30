@@ -12,12 +12,12 @@ SAVED_PROMPTS = {
 }
 
 
-def redact(text, state):
+def redact(text, state, *, show_name=False):
     text = re.sub(r"\b([a-z]{2})[a-z]{3}\d{4}([a-z])\b", r"\1*******\2", text, flags=re.I)
     text = re.sub(r"(?<!\d)(?:\+91[ -]?)?\d{10}(?!\d)", "[phone hidden]", text)
     for source in (state, state.get("profile") or {}):
         for field in ("phone", "address", "name"):
-            if source.get(field):
+            if source.get(field) and not (show_name and field == "name"):
                 text = re.sub(re.escape(source[field]), "[detail hidden]", text, flags=re.I)
     return text
 
@@ -30,10 +30,13 @@ def safe_history(history, state):
             content = SAVED_PROMPTS.get(content, content)
             content = content.replace("These are demo estimates. Say apply to use these terms.",
                                       "Say “apply” when you’re ready to continue.")
-        result.append({"role": message["role"], "content": redact(content, state)})
+        result.append({"role": message["role"], "content": redact(content, state, show_name=message["role"] == "user")})
     return result
 
 
 def public_state(state):
-    return {key: state[key] for key in ("stage", "editing", "loan_amount", "tenure_months",
+    view = {key: state[key] for key in ("stage", "editing", "loan_amount", "tenure_months",
             "estimated_emi", "annual_rate", "decision", "comparison_months") if key in state}
+    if state.get("pan"):
+        view["masked_pan"] = redact(state["pan"], {})
+    return view

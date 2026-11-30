@@ -16,6 +16,8 @@ def test_only_owner_can_restore_or_update_chat_and_download_letter():
     snapshot = owner.get(path)
     assert "ABCDE1234F" not in snapshot.text
     assert snapshot.json()["state"]["estimated_emi"] > 0
+    assert owner.get(path + "/pan").json() == {"pan": "ABCDE1234F"}
+    assert stranger.get(path + "/pan").status_code == 404
     assert stranger.get(path).status_code == 404
     assert stranger.get("/api/chat/history/" + session).status_code == 404
     assert stranger.post("/api/chat", json=dict(message="yes", session_id=session)).status_code == 404

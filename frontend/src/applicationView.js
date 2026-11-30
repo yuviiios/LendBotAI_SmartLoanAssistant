@@ -18,6 +18,7 @@ export function applicationView(state = {}, decision = {}, previous = {}) {
   return {
     stage,
     options: state.stage === "CONSULTATION" ? state.comparison_months || [] : [],
+    maskedPan: state.masked_pan,
     review: state.stage === "HUMAN_REVIEW",
     editing: state.editing,
     closed,
