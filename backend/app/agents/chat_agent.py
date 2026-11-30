@@ -298,6 +298,16 @@ class ChatAgent:
         context = DRAFT_FIELDS[pending][0] if pending in DRAFT_FIELDS else stage
         words = message.strip().lower().rstrip(".!")
         field = ALIASES.get(re.sub(r"^(?:change|edit|update) (?:my |the )?", "", words))
+        # A volunteered detail and a product question may share the same turn.
+        split = re.split(r"(?:[.;,]\s*|\s+and\s+)(?=(?:what|how|can i|is there|do you)\b)",
+                         message.strip(), maxsplit=1, flags=re.I)
+        if len(split) == 2 and re.search(r"\b(?:income|salary|earn|loan|borrow|need|name|address|phone|purpose)\b",
+                                         split[0], re.I) and not re.search(r"\b(?:confirm|apply|yes|cancel)\b", split[0], re.I):
+            statement_intent, _ = self.intent_classifier.predict(split[0])
+            collected = await self._draft(split[0], state, statement_intent, history)
+            if state.get("stage") in {step for step, _ in DRAFT_FIELDS.values()} | {"CONSULTATION", "HUMAN_REVIEW"}:
+                return await self._draft(split[1], state, Intent.ASK_QUESTION, history)
+            return collected
         if stage == "CONSULTATION" and words in ("use a demo customer", "demo customers"):
             return respond("Choose a fictional customer by typing their ID. " +
                            ", ".join(f"{r.customer_id} ({r.name})" for r in customers_by_pan().values()))
@@ -323,6 +333,13 @@ class ChatAgent:
             if pair:
                 comparison_tenures = [int(pair[1]), int(pair[2])]
                 terms = terms[:pair.start()] + terms[pair.end():]
+        if stage == "CONSULTATION" and state.get("comparison_months") and not pending:
+            if words in ("first one", "the first one", "second one", "the second one", "the latter"):
+                index = 0 if "first" in words else 1
+                if index < len(state["comparison_months"]):
+                    terms = f"{state['comparison_months'][index]} months"
+            elif words.isdigit() and int(words) <= 120:
+                context = "COLLECT_TENURE"
         e = self.entity_extractor.extract(terms, context.lower())
         updates = {k: v for k, v in dict(pan=e.pan, monthly_income=e.income, loan_amount=e.amount,
                                          tenure_months=e.tenure_months).items() if v is not None}

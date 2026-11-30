@@ -57,3 +57,17 @@ def test_preset_commands_are_optional():
         return client.post("/api/chat", json=dict(session_id=session, message=message)).json()
     assert "C001" in send("demo customers")["reply"]
     assert send("C001")["state"]["stage"] == "COLLECT_INCOME"
+
+def test_short_tenure_and_an_interruption_keep_volunteered_details():
+    client = TestClient(app)
+    session = str(uuid4())
+    def send(text):
+        return client.post("/api/chat", json=dict(session_id=session, message=text)).json()
+    send("I need 2 lakh")
+    reply = send("24")
+    assert reply["state"]["tenure_months"] == 24
+    result = send("My salary is 30k, what is the fee?")
+    assert "processing fee" in result["reply"]
+    reply = send("apply")
+    assert reply["state"]["stage"] == "COLLECT_PAN"
+    assert (reply["state"]["loan_amount"], reply["state"]["tenure_months"]) == (200000, 24)
