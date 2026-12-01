@@ -7,7 +7,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 
 from app.dependencies import get_master_agent
-from app.services.applications import claim_salary_resume, load_application, read_letter
+from app.services.applications import claim_salary_resume, load_application, read_letter, release_salary_resume
 from app.services.customer_directory import find_customer
 from app.services.demo_slips import SALARIES, payroll_pdf, sample_slip
 
@@ -85,8 +85,13 @@ async def submit_slip(application_id: UUID, file: UploadFile = File()):
         if decision.get("resume_status") == "PROCESSING" and decision.get("resume_digest") == digest:
             raise HTTPException(409, "This salary slip is already being processed. Retry shortly.")
         raise HTTPException(409, "This application changed while the salary slip was being submitted.")
-    result = await get_master_agent().run_application(row, verified_salary=salary,
-        previous_credit=decision["result"], slip_digest=digest)
+    previous_credit = decision["result"]
+    try:
+        result = await get_master_agent().run_application(row, verified_salary=salary,
+            previous_credit=previous_credit, slip_digest=digest)
+    except Exception:
+        release_salary_resume(row, digest)
+        raise
     logger.info("salary_evidence_evaluated", result=result["result"]["status"],
                 elapsed_ms=round((perf_counter() - started) * 1000))
     return result

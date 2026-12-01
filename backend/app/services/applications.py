@@ -78,22 +78,41 @@ def save_decision(row, decision, pdf=None):
 
 
 def claim_salary_resume(row, digest):
-    """Atomically claim a HOLD revision so duplicate uploads cannot run twice."""
-    claimed = dict(row["decision"], resume_digest=digest, resume_status="PROCESSING",
-                   resume_started_at=time.time())
+    """Claim one HOLD revision before resuming its underwriting graph."""
+    current = load_application(row["id"])
+    if not current or current["revision"] != row["revision"]:
+        return current, False
+    decision = current["decision"]
+    status = decision.get("result", {}).get("status")
+    in_progress = decision.get("resume_status") == "PROCESSING"
+    expired = decision.get("resume_started_at", 0) < time.time() - 60
+    same_digest = decision.get("resume_digest") == digest
+    if status != "HOLD" or (in_progress and (not same_digest or not expired)):
+        return current, False
+    claimed = dict(decision, resume_digest=digest, resume_status="PROCESSING", resume_started_at=time.time())
     with database().begin() as conn:
-        same_digest = applications.c.decision["resume_digest"].as_string() == digest
-        expired_claim = applications.c.decision["resume_started_at"].as_float() < time.time() - 60
         changed = conn.execute(update(applications).where(
-            applications.c.id == row["id"],
-            applications.c.revision == row["revision"],
-            (applications.c.decision["result"]["status"].as_string() == "HOLD") |
-            ((applications.c.decision["resume_status"].as_string() == "PROCESSING") &
-             same_digest & expired_claim),
+            applications.c.id == row["id"], applications.c.revision == row["revision"],
+            applications.c.decision["result"]["status"].as_string() == "HOLD",
         ).values(decision=claimed, revision=row["revision"] + 1))
     if changed.rowcount:
         return load_application(row["id"]), True
     return load_application(row["id"]), False
+
+
+def release_salary_resume(row, digest):
+    """Release a failed graph attempt so a customer can retry the same slip."""
+    decision = dict(row["decision"])
+    if decision.get("resume_digest") != digest or decision.get("resume_status") != "PROCESSING":
+        return load_application(row["id"])
+    decision["resume_status"] = "RETRYABLE"
+    decision.pop("resume_started_at", None)
+    with database().begin() as conn:
+        conn.execute(update(applications).where(
+            applications.c.id == row["id"], applications.c.revision == row["revision"],
+            applications.c.decision["resume_digest"].as_string() == digest,
+        ).values(decision=decision, revision=row["revision"] + 1))
+    return load_application(row["id"])
 
 
 def cancel_pending(application_id):
