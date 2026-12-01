@@ -7,7 +7,7 @@ async function say(page, message, reply) {
   await input.fill(message);
   await input.press("Enter");
   await expect(page.locator(".message.bot").last()).toContainText(reply);
-  if (process.env.RECORD_DEMO) await page.waitForTimeout(1500);
+  if (process.env.RECORD_DEMO) await page.waitForTimeout(3500);
 }
 
 async function apply(page, {pan, amount, phone, address, expected}) {
@@ -143,4 +143,11 @@ test("an over-limit request returns to sales and reaches a verified PDF", async 
   expect((await pdf.body()).subarray(0,5).toString()).toBe("%PDF-");
   await page.locator("summary").filter({hasText:"Agent trace"}).click();
   await expect(page.getByText("Verification matched the salary slip")).toBeVisible();
+  if (process.env.RECORD_DEMO) {
+    await page.waitForTimeout(3000);
+    const download = page.waitForEvent("download");
+    await link.click();
+    expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
+    await page.waitForTimeout(2500);
+  }
 });

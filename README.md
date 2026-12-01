@@ -16,7 +16,7 @@ Type “Can I afford a loan with a 30k salary?” and then “1 lakh for educati
 
 ## Four-minute live walkthrough
 
-Both scenarios use public test fixtures. Start a new chat for each.
+[Watch the counter-offer-to-sanction recording](docs/techathon-counter-offer.webm). Both scenarios use public test fixtures. Start a new chat for each.
 
 | Path | Conversation | Expected result |
 | --- | --- | --- |
