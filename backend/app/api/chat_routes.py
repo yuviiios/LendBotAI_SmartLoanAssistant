@@ -64,7 +64,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
                                                "DRAFT_PHONE", "DRAFT_ADDRESS")
         private_label = any(match.lastgroup in ("name", "address", "phone") for match in LABEL.finditer(req.message))
         content = ("[applicant details supplied]" if private_reply or private_label or
-                   state.get("editing") in ("name", "phone", "address") else redact(req.message, state))
+                   state.get("editing") in ("name", "phone", "address") else redact(req.message, state, show_pan=True))
         history = safe_history(row["history"], state) + [{"role": "user", "content": content}]
         try:
             if req.profile:
@@ -85,12 +85,12 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             # Echo only accepted identity fields included in this turn, even for mixed messages.
             parts = []
             if draft.get("pan") and draft["pan"] in req.message.upper():
-                parts.append(redact(draft["pan"], {}))
+                parts.append(draft["pan"])
             if draft.get("name") and re.search(r"\b" + re.escape(draft["name"]) + r"\b", req.message, re.I):
                 parts.append(draft["name"])
             if parts:
                 content = " · ".join(parts)
-        content = redact(content, draft, show_name=True)
+        content = redact(content, draft, show_name=True, show_pan=True)
         history[-1]["content"] = content
         history.append({"role": "assistant", "content": result["reply"]})
         revision = row["revision"] + 1

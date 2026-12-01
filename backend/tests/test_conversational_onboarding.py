@@ -35,7 +35,7 @@ def test_form_free_application_and_restored_pending_action():
     turn("what is the rate?")
     result = turn("SYNTH1234X, my name is Demo Applicant, phone is 0000000012")
     assert result["state"]["stage"] == "DRAFT_ADDRESS"
-    assert result["user_message"] == "SY*******X · Demo Applicant"
+    assert result["user_message"] == "SYNTH1234X · Demo Applicant"
     saved = client.get("/api/chat/" + session).json()
     assert saved["state"]["stage"] == "DRAFT_ADDRESS"
     assert "Application Summary" in turn("12 Demo Road")["reply"]

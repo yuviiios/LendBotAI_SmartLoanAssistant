@@ -63,9 +63,8 @@ test("a first-time applicant compares, edits and completes everything in chat", 
   await say(page, "SYNTH1234X", "name");
   await say(page, "Sample Applicant", "phone");
   await expect(page.locator(".message.user").last()).toContainText("Sample Applicant");
-  await page.getByRole("button", {name: "Show PAN"}).click();
   await expect(page.getByRole("log")).toContainText("SYNTH1234X");
-  await page.getByRole("button", {name: "Hide PAN"}).click();
+  await expect(page.getByRole("button", {name: /(?:Show|Hide) PAN/})).toHaveCount(0);
   await expect(page.getByRole("log")).not.toContainText("[applicant details supplied]");
   await page.reload();
   await expect(page.getByText("What’s your 10-digit phone number?")).toBeVisible();

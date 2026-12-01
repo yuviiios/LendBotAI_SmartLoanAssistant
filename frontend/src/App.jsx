@@ -13,31 +13,6 @@ const unavailable = "This browser can no longer open the saved chat. Select New 
 // Older transcripts retain redaction receipts. Never render those as user messages.
 const privateReceipt = /\[(?:applicant details supplied|contact detail supplied|detail hidden|phone hidden)\]/i;
 
-function PanReply({ text, masked, url }) {
-  const [pan, setPan] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function toggle() {
-    if (pan) { setPan(""); return; }
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch(url, { credentials: "include", cache: "no-store" });
-      if (!response.ok) throw new Error();
-      setPan((await response.json()).pan);
-    } catch {
-      setError("Couldn’t show your PAN. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return <>
-    <div>{pan ? text.replace(masked, pan) : text}</div>
-    <button type="button" onClick={toggle} disabled={busy}>{pan ? "Hide PAN" : "Show PAN"}</button>
-    {error && <small role="alert">{error}</small>}
-  </>;
-}
-
 function App() {
   const [apiUrl, setApiUrl] = useState(defaultApi);
   const [accessError, setAccessError] = useState("");
@@ -246,8 +221,6 @@ function App() {
   }
 
   const visibleMessages = messages.filter(msg => msg.role !== "user" || !privateReceipt.test(msg.text));
-  const panIndex = view.maskedPan ? visibleMessages.findLastIndex(msg =>
-    msg.role === "user" && msg.text.toUpperCase().includes(view.maskedPan)) : -1;
 
   return (
     <>
@@ -346,9 +319,7 @@ function App() {
                   <span className="sender">
                     {msg.role === "user" ? "You" : "Lending assistant"}
                   </span>
-                  {i === panIndex ? <PanReply key={sessionId + revision.current} text={msg.text}
-                    masked={msg.text.match(/[a-z]{2}\*{7}[a-z]/i)?.[0] || view.maskedPan}
-                    url={apiUrl + "/api/chat/" + sessionId + "/pan"} /> : <div>{msg.text.replace(/\*\*(.*?)\*\*/g, "$1")}</div>}
+                  <div>{msg.text.replace(/\*\*(.*?)\*\*/g, "$1")}</div>
                 </div>
               ))}
               {!accessError && !isLoading && view.options.length > 0 && (

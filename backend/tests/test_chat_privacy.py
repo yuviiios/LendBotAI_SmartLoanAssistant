@@ -14,7 +14,7 @@ def test_only_owner_can_restore_or_update_chat_and_download_letter():
 
     assert send("ABCDE1234F salary 60000 and loan 100000 for 24 months", 0).status_code == 200
     snapshot = owner.get(path)
-    assert "ABCDE1234F" not in snapshot.text
+    assert "ABCDE1234F" in snapshot.json()["history"][0]["content"]
     assert snapshot.json()["state"]["estimated_emi"] > 0
     assert owner.get(path + "/pan").json() == {"pan": "ABCDE1234F"}
     assert stranger.get(path + "/pan").status_code == 404
@@ -56,3 +56,15 @@ def test_saved_address_prompt_uses_current_wording():
 
     old = [{"role": "assistant", "content": "What fictional street address should we use?"}]
     assert safe_history(old, {})[0]["content"] == "What’s your street address?"
+
+
+def test_owner_history_shows_entered_pan_but_keeps_assistant_summary_masked():
+    from app.services.privacy import safe_history
+
+    history = [
+        {"role": "user", "content": "CT*******G"},
+        {"role": "assistant", "content": "PAN: CT*******G"},
+    ]
+    restored = safe_history(history, {"pan": "CTYPT0597G"})
+    assert restored[0]["content"] == "CTYPT0597G"
+    assert restored[1]["content"] == "PAN: CT*******G"
