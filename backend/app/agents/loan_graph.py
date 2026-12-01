@@ -1,4 +1,5 @@
-from typing import TypedDict
+from operator import add
+from typing import Annotated, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -17,11 +18,13 @@ class LoanState(TypedDict, total=False):
     previous_credit: dict
     stage: str
     result: dict
+    counter_offer: dict
+    trace: Annotated[list[str], add]
 
 
 def compile_workflow(master):
     def sales(s):
-        return {"stage": "SALES", "result": master.consult_sales(
+        return {"trace": ["SALES"], "stage": "SALES", "result": master.consult_sales(
             s["loan_amount"], s["tenure_months"], s["monthly_income"])}
 
     def kyc(s):
@@ -29,7 +32,7 @@ def compile_workflow(master):
         if result["status"] == "VERIFIED" and not master.kyc_agent.verify_contact(
                 s["pan"], s.get("phone", ""), s.get("address", "")):
             result = {"status": "FAILED", "reason": "Phone or address does not match the demo CRM."}
-        return {"stage": "KYC", "result": result}
+        return {"trace": ["KYC"], "stage": "KYC", "result": result}
 
     async def credit(s):
         if "previous_credit" in s:
@@ -40,21 +43,32 @@ def compile_workflow(master):
                 verified_monthly_salary=s["verified_salary"])
         else:
             decision = await master.consult_credit(s["pan"], s["loan_amount"], s["tenure_months"])
-        return {"stage": "CREDIT", "result": decision}
+        return {"trace": ["CREDIT"], "stage": "CREDIT", "result": decision}
 
     def sanction(s):
         customer = find_customer(s["pan"])
         result = master.consult_sanction(dict(s["result"], application_id=s["application_id"],
                                              customer_name=customer.name))
-        return {"stage": "SANCTION", "result": result}
+        return {"trace": ["SANCTION"], "stage": "SANCTION", "result": result}
+
+    def revise(s):
+        offer = master.sales_agent.counter_offer(s["result"], master.credit_agent.calculate_emi)
+        return {"trace": ["SALES_REVIEW"], "counter_offer": offer}
+
+    def after_credit(s):
+        if s["result"]["status"] in ("AUTO_APPROVE", "CONDITIONAL_APPROVE"):
+            return "sanction"
+        if s["result"].get("reason_code") in ("ABOVE_MAXIMUM", "EMI_TOO_HIGH"):
+            return "revise"
+        return END
 
     graph = StateGraph(LoanState)
-    for name, worker in [("sales", sales), ("kyc", kyc), ("credit", credit), ("sanction", sanction)]:
+    for name, worker in [("sales", sales), ("kyc", kyc), ("credit", credit), ("sanction", sanction), ("revise", revise)]:
         graph.add_node(name, worker)
     graph.add_conditional_edges(START, lambda s: "credit" if "previous_credit" in s else "sales")
     graph.add_conditional_edges("sales", lambda s: END if s["result"].get("status") == "REJECT" else "kyc")
     graph.add_conditional_edges("kyc", lambda s: "credit" if s["result"]["status"] == "VERIFIED" else END)
-    graph.add_conditional_edges("credit", lambda s: "sanction" if s["result"]["status"] in
-                                ("AUTO_APPROVE", "CONDITIONAL_APPROVE") else END)
+    graph.add_conditional_edges("credit", after_credit)
+    graph.add_edge("revise", END)
     graph.add_edge("sanction", END)
     return graph.compile()

@@ -19,6 +19,21 @@ class SalesAgent:
             }
         }
 
+    def counter_offer(self, credit, calculate_emi):
+        """Offer revised terms only after an eligible bureau result."""
+        reason = credit.get("reason_code")
+        if reason not in ("ABOVE_MAXIMUM", "EMI_TOO_HIGH") or credit.get("score", 0) < 700:
+            return None
+        limit = credit["preapproved_limit"]
+        ceiling = limit * 2 if reason == "ABOVE_MAXIMUM" else limit
+        amount = min(ceiling, self.supported_products["personal_loan"]["max_amount"])
+        months = credit["tenure"]
+        if not self.match_product(amount, months):
+            return None
+        rate = credit["annual_rate"]
+        return dict(loan_amount=amount, tenure_months=months, annual_rate=rate,
+                    emi=calculate_emi(amount, rate, months), requires_slip=amount > limit)
+
     def explain_products(self) -> Dict[str, Any]:
         products = []
         for name, rules in self.supported_products.items():

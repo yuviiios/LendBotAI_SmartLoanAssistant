@@ -85,9 +85,14 @@ class MasterAgent:
 
     async def run_application(self, row, **evidence):
         digest = evidence.pop("slip_digest", None)
+        if digest:
+            evidence["trace"] = [*(row["decision"].get("trace", [])), "SALARY_VERIFIED"]
         with use_profile(row["inputs"].get("profile")):
             state = await self.workflow.ainvoke(dict(row["inputs"], application_id=row["id"], **evidence))
         decision = {"stage": state["stage"], "result": state["result"], "application_id": row["id"]}
+        decision["trace"] = state["trace"]
+        if state.get("counter_offer"):
+            decision["counter_offer"] = state["counter_offer"]
         if state["result"].get("status") == "HOLD":
             if row["inputs"].get("profile"):
                 decision["sample_slip_url"] = f"/api/applications/{row['id']}/sample-slip"

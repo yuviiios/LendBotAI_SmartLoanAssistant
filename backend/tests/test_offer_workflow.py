@@ -52,3 +52,17 @@ def test_contact_mismatch_cannot_be_sanctioned(phone, address):
     }).json()
     assert result["stage"] == "KYC" and result["status"] == "FAILURE"
     assert result["data"] is None
+
+
+@pytest.mark.asyncio
+async def test_graph_hands_excess_principal_back_to_sales():
+    master = get_master_agent()
+    decision = await master.process_loan_application(
+        pan="ABCDE1234F", phone="0000000001", address="11 Demo Lane",
+        monthly_income=130000, loan_amount=1200000, tenure_months=36)
+    assert decision["trace"] == ["SALES", "KYC", "CREDIT", "SALES_REVIEW"]
+    assert decision["result"]["reason_code"] == "ABOVE_MAXIMUM"
+    offer = decision["counter_offer"]
+    assert offer["loan_amount"] == 2 * decision["result"]["preapproved_limit"] == 400000
+    assert offer["requires_slip"]
+    assert offer["emi"] == master.credit_agent.calculate_emi(400000, 14, 36)
