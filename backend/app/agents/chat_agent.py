@@ -147,10 +147,10 @@ class ChatAgent:
                     user_message=json.dumps({"message": message, "state": {k: state.get(k) for k in ("stage", "loan_amount", "tenure_months", "monthly_income", "purpose")}, "history": history[-8:]}, default=str),
                     schema=ConversationPlan)
                 state["llm_status"] = "success"
-                if plan.action == "out_of_scope" and stage != "COLLECT_PAN":
+                if plan.action == "out_of_scope" and stage not in ("COLLECT_PAN", "COUNTER_OFFER"):
                     return {"reply": "I can help with personal loans, repayments, eligibility and your application. Your saved loan details are unchanged.", "state": state}
                 # Application consent must come from the original turn.
-                if (stage != "COLLECT_PAN" and plan.action not in ("apply", "out_of_scope")
+                if (stage not in ("COLLECT_PAN", "COUNTER_OFFER") and plan.action not in ("apply", "out_of_scope")
                       and not re.search(r"\b(?:apply|start (?:my |an? )?application)\b", plan.message, re.I)
                       and not CONFIRM.fullmatch(message.strip())):
                     message = plan.message
@@ -392,6 +392,8 @@ class ChatAgent:
                          "your verified salary. Say ‘use pre-approved limit’ or ‘review revised terms’.")
             else:
                 reply = f"A smaller request of ₹{amount:,.0f} is within your existing offer. Shall we review those terms?"
+            reply += (" Say ‘accept offer’ to review the offered terms before confirming, "
+                      "enter a different amount and tenure to revise them, or say ‘decline’ to close the offer.")
         elif words in ("ok", "okay", "thanks", "thank you"):
             reply = "Take your time. Say ‘review revised terms’ to see the smaller loan before deciding."
         else:
@@ -579,7 +581,7 @@ class ChatAgent:
                 updates = {pending: state["previous"][pending]}
             else:
                 return respond("Which previous value do you mean — income, loan amount or tenure?")
-        if pending == "pan" and not e.pan and not updates:
+        if (stage == "COLLECT_PAN" or pending == "pan") and not updates:
             return respond("PAN must be five letters, four digits, then one letter. For example, ABCDE1234F.")
         if pending in DRAFT_FIELDS and len(updates) == 1 and pending not in updates:
             return respond(DRAFT_FIELDS[pending][1])
