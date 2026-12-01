@@ -22,3 +22,8 @@ class StructuredLogger:
     def error(self, message: str = "", **kwargs):
         payload = {"message": message, **kwargs}
         self.logger.error(json.dumps(payload))
+
+    def exception(self, message: str = "", **kwargs):
+        """Log structured context and retain the traceback for operators."""
+        payload = {"message": message, **kwargs}
+        self.logger.exception(json.dumps(payload))

@@ -91,15 +91,17 @@ class ChatAgent:
                 return answers[topic]
         # Model may select an explanation, never supply financial facts or change state.
         try:
-            answer = QuestionTopic.model_validate_json(self.llm_service.chat(
+            answer = self.llm_service.chat_json(
+                workflow="question_topic",
                 system_prompt='Return JSON with topic (rate, fees, emi, prepayment) and confidence from 0 to 1.',
                 user_message=" ".join(word for word in re.findall(r"[a-z]+", message.lower())
                                       if word in {"payment", "monthly", "cost", "borrow", "early", "repay",
-                                                  "interest", "fee", "emi", "charges", "installment", "penalty"})))
+                                                  "interest", "fee", "emi", "charges", "installment", "penalty"}),
+                schema=QuestionTopic)
             if answer.confidence >= 0.8:
                 return answers[answer.topic]
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.info("llm_fallback", workflow="question_topic", error_type=type(exc).__name__)
         return "I can explain interest rates, fees, EMI or prepayment. Which would help?"
 
     async def handle_message(
@@ -135,18 +137,20 @@ class ChatAgent:
                     state["agents_consulted"] = list(dict.fromkeys(state.get("agents_consulted", []) + ["SANCTION"]))
 
         # The model proposes conversational interpretation; tools validate all values.
-        if getattr(self.llm_service, "client", None) is not None and message.strip():
+        if self.llm_service.configured and message.strip():
             import json
             try:
-                plan = ConversationPlan.model_validate_json(self.llm_service.chat(
+                plan = self.llm_service.chat_json(
+                    workflow="conversation_planner",
                     system_prompt="Interpret the customer turn using the saved state and recent conversation. Return JSON: message (a normalized customer request preserving every supplied detail), action (continue, apply, question, change, out_of_scope). Resolve yes only against the last assistant question. Never invent values or approve a loan. Do not change identifiers.",
-                    user_message=json.dumps({"message": message, "state": {k: state.get(k) for k in ("stage", "loan_amount", "tenure_months", "monthly_income", "purpose")}, "history": history[-8:]}, default=str)))
+                    user_message=json.dumps({"message": message, "state": {k: state.get(k) for k in ("stage", "loan_amount", "tenure_months", "monthly_income", "purpose")}, "history": history[-8:]}, default=str),
+                    schema=ConversationPlan)
                 if plan.action == "apply" and stage == "CONSULTATION":
                     message = "apply"
                 elif plan.action != "out_of_scope":
                     message = plan.message
-            except Exception:
-                logger.info("conversation_planner_fallback")
+            except Exception as exc:
+                logger.info("llm_fallback", workflow="conversation_planner", error_type=type(exc).__name__)
         # NLP analysis
         intent, confidence = self.intent_classifier.predict(message)
         state["last_intent"] = {"intent": intent.value, "confidence": round(confidence, 3)}

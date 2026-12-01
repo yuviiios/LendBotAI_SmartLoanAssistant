@@ -11,6 +11,7 @@ from app.api.chat_routes import router as chat_router
 
 from app.api.document_routes import router as document_router
 from app.api.mock_routes import router as mock_router
+from app.dependencies import get_llm_service
 
 app = FastAPI(title="Loan Processing System")
 
@@ -54,4 +55,4 @@ app.include_router(chat_router, prefix="/api")
 # Without it Render assumes the app is down and keeps restarting it.
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "llm": get_llm_service().diagnostics()}

@@ -38,14 +38,14 @@ class SalesAgent:
             "hospital", "treatment", "balances", "cards", "debts"}]
         if hints:
             try:
-                focus = SalesFocus.model_validate_json(llm.chat(system_prompt=
+                focus = llm.chat_json(workflow="sales_focus", system_prompt=
                     "Classify these keywords for a repayment comparison. Return JSON with topic "
                     "(wedding, medical expenses, home renovation, debt consolidation, education, general) "
-                    "and confidence from 0 to 1.", user_message=" ".join(hints)))
+                    "and confidence from 0 to 1.", user_message=" ".join(hints), schema=SalesFocus)
                 if focus.confidence >= 0.8:
                     return focus.topic
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.info("llm_fallback", workflow="sales_focus", error_type=type(exc).__name__)
         return "general"
 
     def comparison_intro(self, purpose):

@@ -37,7 +37,10 @@ def get_master_agent() -> MasterAgent:
 
 @lru_cache(maxsize=1)
 def get_llm_service() -> LLMService:
-    return LLMService(api_key=os.getenv("GEMINI_API_KEY"))
+    return LLMService(
+        api_key=os.getenv("GEMINI_API_KEY"),
+        model=os.getenv("GEMINI_MODEL"),
+    )
 
 
 @lru_cache(maxsize=1)
