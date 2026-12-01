@@ -12,6 +12,21 @@ from app.core.logger import StructuredLogger
 
 logger = StructuredLogger("ChatAgent")
 
+ChatStage = Literal[
+    "CONSULTATION", "COLLECT_PAN", "COLLECT_INCOME", "COLLECT_LOAN", "COLLECT_TENURE",
+    "COLLECT_NAME", "COLLECT_PURPOSE", "DRAFT_NAME", "DRAFT_PURPOSE", "DRAFT_PHONE", "DRAFT_ADDRESS", "COLLECT_PHONE",
+    "COLLECT_ADDRESS", "PROCESSING", "HUMAN_REVIEW", "AWAITING_SALARY_SLIP",
+    "COUNTER_OFFER", "REJECTED_LOW_SCORE", "DONE", "CANCELLED",
+]
+CHAT_STAGES = set(ChatStage.__args__)
+
+
+def validate_chat_state(state):
+    stage = state.get("stage", "CONSULTATION")
+    if stage not in CHAT_STAGES:
+        raise ValueError(f"Unknown chat stage: {stage}")
+    return state
+
 FIELDS = {
     "pan": ("COLLECT_PAN", "What is your PAN?"),
     "monthly_income": ("COLLECT_INCOME", "What is your monthly income?"),
@@ -30,7 +45,7 @@ CONFIRM = re.compile(r"(yes|yep|yeah|haan|ok|okay|sure|confirm(?: application)?|
 
 
 class ChatState(ApplicantSlots, total=False):
-    stage: str
+    stage: ChatStage
     journey: Literal["preset", "personal"]
     editing: str
     pan: str
@@ -87,6 +102,7 @@ class ChatAgent:
     ) -> Dict[str, Any]:
         state = state if state is not None else {}
         state.setdefault("stage", "CONSULTATION")
+        validate_chat_state(state)
         for old, field in (("requested_amount", "loan_amount"), ("requested_tenure", "tenure_months")):
             if old in state:
                 state.setdefault(field, state.pop(old))

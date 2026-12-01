@@ -3,8 +3,14 @@
 import pytest
 from unittest.mock import MagicMock
 
-from app.agents.chat_agent import ChatAgent
+from app.agents.chat_agent import ChatAgent, validate_chat_state
 from app.dependencies import get_master_agent
+
+
+def test_chat_state_rejects_unknown_workflow_stage():
+    assert validate_chat_state({"stage": "CONSULTATION"})["stage"] == "CONSULTATION"
+    with pytest.raises(ValueError, match="Unknown chat stage: NOT_A_STAGE"):
+        validate_chat_state({"stage": "NOT_A_STAGE"})
 
 
 @pytest.fixture
