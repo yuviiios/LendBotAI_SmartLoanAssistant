@@ -19,6 +19,9 @@ export function applicationView(state = {}, decision = {}, previous = {}) {
     stage,
     options: state.stage === "CONSULTATION" ? state.comparison_months || [] : [],
     maskedPan: state.masked_pan,
+    previousTrace: state.previous_trace || (!state.stage ? previous.previousTrace : []) || [],
+    trace: decision?.trace || [],
+    offer: state.stage === "COUNTER_OFFER" || (!state.stage && decision?.counter_offer),
     review: state.stage === "HUMAN_REVIEW",
     editing: state.editing,
     closed,
@@ -26,7 +29,7 @@ export function applicationView(state = {}, decision = {}, previous = {}) {
     approved,
     status: closed
       ? "Closed"
-      : declined
+      : state.stage === "COUNTER_OFFER" ? "Revised offer available" : declined
         ? "Review outcome"
         : approved
           ? "Approved"

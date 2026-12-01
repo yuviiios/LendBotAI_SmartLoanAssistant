@@ -14,6 +14,17 @@ Type “Can I afford a loan with a 30k salary?” and then “1 lakh for educati
 
 **Developer scenarios.** For controlled test cases, set a private server-side `LENDBOT_SCENARIO_KEY` and send it in the `X-Demo-Key` header with the first `POST /api/chat` request containing a `profile`. The existing profile contract accepts synthetic score, limit and payroll values. The override is disabled by default. Keep the key out of frontend builds. See [scenario tests](backend/tests/test_custom_profile.py) for examples.
 
+## Four-minute live walkthrough
+
+Both scenarios use public test fixtures. Start a new chat for each.
+
+| Path | Conversation | Expected result |
+| --- | --- | --- |
+| Instant | Choose C001, give ₹60,000 monthly income, request ₹1 lakh over 24 months and confirm the Pune contact record. | The ₹2 lakh pre-approved limit covers the request. Open the sanction PDF. |
+| Counter-offer and evidence | Type “I want a loan of 12 L”, “wedding”, “36 months”, then “apply”. Give ₹1.3 lakh income and the C001 sample PAN from the fixture directory. Confirm the terms and registered contact record. | Sales offers ₹4 lakh over 36 months. Ask “what should I do now?”, review revised terms, then confirm. Download and upload the sample salary slip. Open the PDF and expand **Agent trace**. |
+
+For a short presentation, spend 45 seconds on the instant path, two minutes on the counter-offer and salary verification, then show the PDF and trace. Each trace entry records a completed worker step. The UI receives results at chat and upload boundaries.
+
 ## Architecture and stack
 
 ```mermaid
@@ -25,7 +36,9 @@ flowchart TD
     Sales -->|Invalid terms| Stop["Return reason to chat"]
     KYC -->|Verification failed| Stop
     KYC -->|Verified| Credit{"Credit · evaluate score and offer"}
-    Credit -->|Reject| Stop
+    Credit -->|Score below 700| Stop
+    Credit -->|Above cap or EMI exceeds salary rule| Revise["Sales · propose smaller application"]
+    Revise -->|Customer reviews and confirms| Master
     Credit -->|Salary evidence needed| Slip["Customer uploads sample payslip"]
     Slip -->|Resume with verified salary| Credit
     Credit -->|Approve| Sanction["Sanction agent · generate PDF"]
@@ -46,9 +59,10 @@ Transcripts mask PAN and contact details. Private database inputs still contain 
 
 | After KYC, apply the first matching rule | Outcome |
 | --- | --- |
-| Score below 700/900 or amount above 2× the limit | Reject |
+| Score below 700/900 | Decline; do not propose another amount |
+| Amount above 2× the limit | Decline the submitted terms and offer up to twice the verified limit, subject to product bounds |
 | Amount within the pre-approved limit | Approve |
-| Amount above the limit and up to 2× the limit | Request a sample payslip. Approve if EMI is at most 50% of verified salary. Otherwise reject. |
+| Amount above the limit and up to 2× the limit | Request a sample payslip. Approve if EMI is at most 50% of verified salary. Otherwise decline these terms and offer a smaller request within the limit if supported. |
 
 ## Run locally
 

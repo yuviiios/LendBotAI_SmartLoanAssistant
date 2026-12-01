@@ -86,7 +86,7 @@ test("low score rejection", async ({page}) => {
 
 test("changing tenure survives refresh and updates the progress panel", async ({ page }) => {
   await page.goto("/");
-  await say(page, "Need 2 lakh", "estimated EMI");
+  await say(page, "Need 2 lakh", "use the loan for");
   await say(page, "ABCDE1234F", "income");
   await say(page, "23k", "36 months");
   await say(page, "1.2 years", "14.4 months");
@@ -114,7 +114,33 @@ test("lost ownership blocks the stale chat and New Chat can greet and resume", a
   await expect(page.getByPlaceholder("Type your message...")).toBeDisabled();
   await page.getByRole("button", { name: "New Chat" }).click();
   await say(page, "Hello", "borrow");
-  await say(page, "Need 2 lakh", "estimated EMI");
+  await say(page, "Need 2 lakh", "use the loan for");
   await page.reload();
   await expect(page.getByRole("log")).toContainText("Need 2 lakh");
+});
+
+test("an over-limit request returns to sales and reaches a verified PDF", async ({ page }) => {
+  await page.goto("/");
+  await say(page, "I want loan of 12 L", "use the loan for");
+  await say(page, "Wedding", "wedding budget");
+  await say(page, "36 months", "Shall I check");
+  await say(page, "apply", "income");
+  await say(page, "1.3 L", "PAN");
+  await say(page, "ABCDE1234F", "Application Summary");
+  await say(page, "confirm application", "Pune");
+  await say(page, "yes", "400,000");
+  await say(page, "okay", "Take your time");
+  await say(page, "how to make it approved?", "verified salary");
+  await page.reload();
+  await page.getByRole("button", {name: "Review revised terms"}).click();
+  await expect(page.locator(".message.bot").last()).toContainText("Application Summary");
+  await say(page, "yes", "salary slip");
+  const slip = await page.request.get(await page.getByRole("link", {name: "Download sample salary slip"}).getAttribute("href"));
+  await page.locator('input[type="file"]').setInputFiles({name:"payroll.pdf", mimeType:"application/pdf", buffer:await slip.body()});
+  const link = page.getByRole("link", {name:"Download Letter"});
+  await expect(link).toBeVisible();
+  const pdf = await page.request.get(await link.getAttribute("href"));
+  expect((await pdf.body()).subarray(0,5).toString()).toBe("%PDF-");
+  await page.locator("summary").filter({hasText:"Agent trace"}).click();
+  await expect(page.getByText("Verification matched the salary slip")).toBeVisible();
 });

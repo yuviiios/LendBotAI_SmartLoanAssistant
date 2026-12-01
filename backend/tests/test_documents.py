@@ -35,4 +35,8 @@ def test_unaffordable_verified_salary_issues_no_letter():
     slip = client.get("/api/mock/slips/C002.pdf").content
     decision = client.post(url + "/salary-slip", files={"file": ("test.pdf", slip)}).json()
     assert decision["result"]["reason_code"] == "EMI_TOO_HIGH"
+    assert decision["trace"][-3:] == ["SALARY_VERIFIED", "CREDIT", "SALES_REVIEW"]
+    offer = decision["counter_offer"]
+    assert offer["loan_amount"] == 75000 and not offer["requires_slip"]
+    assert "75,000" in offer["summary"]
     assert client.get(url + "/letter").status_code == 404

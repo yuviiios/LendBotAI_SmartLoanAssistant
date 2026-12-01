@@ -145,7 +145,7 @@ function App() {
                 " months. Monthly EMI: ₹" +
                 result.approved_emi.toLocaleString("en-IN") +
                 "."
-              : result.reason,
+              : [result.reason, decision.counter_offer?.summary].filter(Boolean).join(" "),
         },
       ]);
       setSanctionUrl(result.document?.download_url || null);
@@ -356,6 +356,13 @@ function App() {
                   {view.options.map(months =>
                     <button key={months} onClick={() => sendMessage(months + " months")}>{months} months</button>)}
                   <button onClick={() => sendMessage("apply")}>Start application</button>
+                </div>
+              )}
+              {!accessError && view.offer && !isLoading && (
+                <div className="starters" aria-label="Revised loan options">
+                  <button onClick={() => sendMessage("Review revised terms")}>Review revised terms</button>
+                  <button onClick={() => sendMessage("Use pre-approved limit")}>Use pre-approved limit</button>
+                  <button onClick={() => sendMessage("Decline")}>Decline</button>
                 </div>
               )}
               {!accessError && view.review && !isLoading && (

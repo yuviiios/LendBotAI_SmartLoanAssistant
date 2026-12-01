@@ -119,14 +119,14 @@ def restore_chat(session_id: str):
             latest = application["decision"]
             if latest != decision and latest.get("slip_digest"):
                 reply = ("Your salary was verified and the sanction letter is ready." if latest["stage"] == "SANCTION"
-                         else latest["result"]["reason"])
+                         else " ".join(filter(None, [latest["result"]["reason"], (latest.get("counter_offer") or {}).get("summary")])))
                 history = history + [{"role": "assistant", "content": reply}]
             decision = latest
     view = public_state(state)
     if decision:
         view["decision"] = decision
         if decision.get("result", {}).get("status") not in ("HOLD", "CANCELLED"):
-            view["stage"] = "DONE"
+            view["stage"] = "COUNTER_OFFER" if decision.get("counter_offer") and not state.get("offer_declined") else "DONE"
     return {"history": safe_history(history, state), "state": view, "decision": decision, "revision": row["revision"]}
 
 

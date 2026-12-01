@@ -1,7 +1,14 @@
-from typing import Dict, Any
+from typing import Dict, Any, Literal
+import re
+from pydantic import BaseModel, Field
 from app.core.logger import StructuredLogger
 
 logger = StructuredLogger("SalesAgent")
+
+
+class SalesFocus(BaseModel):
+    topic: Literal["wedding", "medical expenses", "home renovation", "debt consolidation", "education", "general"]
+    confidence: float = Field(strict=True, ge=0, le=1)
 
 
 class SalesAgent:
@@ -19,6 +26,35 @@ class SalesAgent:
             }
         }
 
+    def discovery_focus(self, message, llm):
+        words = message.lower()
+        for term, focus in (("wedding", "wedding"), ("marriage", "wedding"), ("medical", "medical expenses"),
+                            ("renovation", "home renovation"), ("consolidat", "debt consolidation"), ("education", "education")):
+            if term in words:
+                return focus
+        # Only non-identifying sales vocabulary can leave the application.
+        hints = [w for w in re.findall(r"[a-z]+", words) if w in {
+            "venue", "ceremony", "repairs", "contractor", "tiles", "tuition", "college",
+            "hospital", "treatment", "balances", "cards", "debts"}]
+        if hints:
+            try:
+                focus = SalesFocus.model_validate_json(llm.chat(system_prompt=
+                    "Classify these keywords for a repayment comparison. Return JSON with topic "
+                    "(wedding, medical expenses, home renovation, debt consolidation, education, general) "
+                    "and confidence from 0 to 1.", user_message=" ".join(hints)))
+                if focus.confidence >= 0.8:
+                    return focus.topic
+            except Exception:
+                pass
+        return "general"
+
+    def comparison_intro(self, purpose):
+        return {"wedding": "For a wedding budget, leave room for costs beyond the EMI. ",
+                "medical expenses": "For medical expenses, compare the payment with your ongoing care costs. ",
+                "home renovation": "For renovation work, leave room for unexpected costs. ",
+                "debt consolidation": "For consolidation, compare total interest and fees with the debts you would repay. ",
+                "education": "For course fees, consider which monthly payment fits alongside your other expenses. "}.get(purpose, "")
+
     def counter_offer(self, credit, calculate_emi):
         """Offer revised terms only after an eligible bureau result."""
         reason = credit.get("reason_code")
@@ -31,8 +67,13 @@ class SalesAgent:
         if not self.match_product(amount, months):
             return None
         rate = credit["annual_rate"]
+        emi = calculate_emi(amount, rate, months)
+        condition = ("A salary slip is required, and the EMI must fit within half your verified monthly salary."
+                     if amount > limit else "This amount is within your pre-approved limit.")
+        summary = (f"Your pre-approved limit is ₹{limit:,.0f}. We can review ₹{amount:,.0f} over {months} months "
+                   f"at {rate}% p.a., with an estimated EMI of ₹{emi:,.2f}. {condition}")
         return dict(loan_amount=amount, tenure_months=months, annual_rate=rate,
-                    emi=calculate_emi(amount, rate, months), requires_slip=amount > limit)
+                    emi=emi, requires_slip=amount > limit, summary=summary)
 
     def explain_products(self) -> Dict[str, Any]:
         products = []

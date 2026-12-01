@@ -36,7 +36,7 @@ def safe_history(history, state):
 
 def public_state(state):
     view = {key: state[key] for key in ("stage", "editing", "loan_amount", "tenure_months",
-            "estimated_emi", "annual_rate", "decision", "comparison_months") if key in state}
+            "estimated_emi", "annual_rate", "decision", "comparison_months", "previous_trace") if key in state}
     if state.get("pan"):
         view["masked_pan"] = redact(state["pan"], {})
     return view

@@ -102,19 +102,6 @@ class ChatAgent:
         if stage == "COLLECT_ADDRESS" and not state.get("phone"):
             state["stage"] = stage = "COLLECT_PHONE"
 
-        # --- Counter-Offer state: user can adjust amount and re-run ---
-        if stage == "COUNTER_OFFER":
-            return await self._handle_counter_offer(message, state, intent, history)
-
-        # --- Graceful rejection for low credit score: allow follow-up questions ---
-        if stage == "REJECTED_LOW_SCORE":
-            if intent == Intent.ASK_QUESTION or "?" in message:
-                return {"reply": self._answer_question(message, history), "state": state}
-            if message.strip().lower() in ("ok", "okay", "thanks", "thank you", "bye"):
-                return {"reply": "Thank you for your interest. Feel free to reach out anytime.", "state": state}
-            return {"reply": "Your application could not proceed due to a credit score below 700. "
-                            "I can answer questions about our products, or you can start a new chat anytime.", "state": state}
-
         if stage == "AWAITING_SALARY_SLIP" and state.get("application_id"):
             record = load_application(state["application_id"])
             if not record or not record.get("decision"):
@@ -144,7 +131,7 @@ class ChatAgent:
         # GLOBAL INTENTS (handle regardless of stage)
         # =====================================================
 
-        if message.strip().lower() in ("cancel", "stop", "no thanks", "cancel application") and stage != "DONE":
+        if message.strip().lower() in ("cancel", "stop", "no thanks", "cancel application") and stage not in ("DONE", "COUNTER_OFFER"):
             from app.services.applications import cancel_pending
             if state.get("application_id"):
                 outcome = cancel_pending(state["application_id"])
@@ -161,41 +148,41 @@ class ChatAgent:
         if stage == "CANCELLED":
             return {"reply": "This application is closed. Select New Chat to start again.", "state": state}
 
+        # Resume sessions created while the previous CRM confirmation flow was deployed.
+        if stage == "CRM_CONFIRM":
+            crm = state.pop("crm_profile", {}) if message.strip().lower() in ("yes", "no") else None
+            if crm is None:
+                return {"reply": "Are those registered details current? Please answer yes or no.", "state": state}
+            if message.strip().lower() == "yes":
+                state.update(phone=crm.get("phone"), address=crm.get("address"))
+            else:
+                for key in ("pan", "phone", "address"):
+                    state.pop(key, None)
+            state["stage"] = "COLLECT_PAN"
+            return await self._draft("", state, Intent.OUT_OF_SCOPE, history)
+        if stage == "REJECTED_LOW_SCORE" and state.get("decision"):
+            state["stage"] = stage = "DONE"
+        if stage == "COLLECT_PHONE" and state.get("confirm_crm"):
+            words = message.strip().lower().rstrip(".!")
+            if words in ("yes", "correct", "still current", "confirm details"):
+                record = self.master_agent.kyc_agent.lookup_customer(state.get("pan", ""))
+                if record["status"] == "FOUND" and state.get("human_confirmed"):
+                    state.pop("confirm_crm", None)
+                    state.update(phone=record["phone"], address=record["address"], stage="PROCESSING")
+                    return await self.handle_message("", state, history)
+            if words in ("no", "incorrect", "changed"):
+                state.pop("confirm_crm", None)
+                return {"reply": "Please enter the phone number registered to your profile.", "state": state}
         if stage in ("COLLECT_PHONE", "COLLECT_ADDRESS") and re.match(r"^(change|edit|update)\b", message.strip(), re.I):
             state.pop("human_confirmed", None)
             state["stage"] = "HUMAN_REVIEW"
             return await self._draft(message, state, intent, history)
 
-        # --- CRM-First Verification: confirm fetched profile ---
-        if stage == "CRM_CONFIRM":
-            words = message.strip().lower()
-            if CONFIRM.fullmatch(words):
-                # User confirmed their KYC details
-                crm = state.get("crm_profile", {})
-                state.update(phone=crm.get("phone", ""), address=crm.get("address", ""))
-                state["stage"] = "HUMAN_REVIEW" if state.get("loan_amount") else "COLLECT_LOAN"
-                state.pop("crm_profile", None)
-                if state.get("loan_amount") and state.get("tenure_months") and state.get("monthly_income") and state.get("pan"):
-                    state["stage"] = "HUMAN_REVIEW"
-                    return self._show_review_summary(state, history)
-                # Advance to next missing field
-                required = REQUIRED_PERSONAL_FIELDS if state.get("journey") == "personal" else FIELDS
-                for key, (next_stage, prompt) in required.items():
-                    if not state.get(key):
-                        state["stage"] = next_stage
-                        return {"reply": prompt, "state": state}
-                state["stage"] = "HUMAN_REVIEW"
-                return self._show_review_summary(state, history)
-            elif words in ("no", "nope", "wrong", "not me"):
-                state.pop("crm_profile", None)
-                state["stage"] = "COLLECT_PAN"
-                return {"reply": "No problem. Please provide your PAN so I can look up the correct profile.", "state": state}
-            return {"reply": "Please confirm the details above with 'yes', or say 'no' if they don't match.", "state": state}
-
         if stage == "COLLECT_PHONE" and intent != Intent.ASK_QUESTION and "?" not in message:
             digits = re.sub(r"[\s()-]", "", message).removeprefix("+91")
             if not (digits.isdigit() and len(digits) == 10):
                 return {"reply": "Please enter the 10-digit phone number registered to your profile.", "state": state}
+            state.pop("confirm_crm", None)
             state.update(phone=digits, stage="COLLECT_ADDRESS")
             return {"reply": "What street address is registered on that profile?", "state": state}
 
@@ -224,14 +211,34 @@ class ChatAgent:
         # =====================================================
         # DONE — render final decision
         # =====================================================
-        if stage == "DONE" and "decision" in state:
+        if stage in ("DONE", "COUNTER_OFFER") and "decision" in state:
             decision = state["decision"]
             result = decision.get("result", {})
+
+            offer = decision.get("counter_offer") or self.master_agent.sales_agent.counter_offer(
+                result, self.master_agent.credit_agent.calculate_emi)
+            if offer and not state.get("offer_declined"):
+                decision["counter_offer"] = offer
+                state["stage"] = "COUNTER_OFFER"
+                return self._discuss_offer(message, state, offer, history)
+            if message.strip():
+                words = message.lower().strip().rstrip(".!")
+                if words in ("ok", "okay", "thanks", "thank you"):
+                    reply = "You're welcome. Your application outcome is saved here."
+                elif intent == Intent.ASK_QUESTION and re.search(r"interest|fees?|prepay|instalment", words):
+                    reply = self._answer_question(message, history)
+                elif result.get("reason_code") == "LOW_SCORE":
+                    reply = "This product requires a simulated credit score of at least 700. Changing the amount or uploading a slip won't change that requirement."
+                elif result.get("status") == "SANCTIONED":
+                    reply = "Your sanction letter and confirmed repayment terms are available below."
+                else:
+                    reply = result.get("reason", "This application is closed.") + " You can start a new chat to explore different terms."
+                return {"reply": reply, "state": state, "decision": decision}
 
             if decision.get("stage") == "SANCTION" and result.get("status") == "SANCTIONED":
                 terms = result["terms"]
                 reply = (
-                    f"🎉 Congratulations! Your loan application has been approved.\n\n"
+                    f"Your application was approved in this simulation.\n\n"
                     f"Loan Amount: ₹{terms['loan_amount']:,}\n"
                     f"Tenure: {terms['tenure_months']} months\n"
                     f"Interest Rate: {terms['interest_rate']}%\n"
@@ -245,10 +252,7 @@ class ChatAgent:
                     "sanction_letter_url": result.get("document", {}).get("download_url"),
                 }
 
-            reply = (
-                f"Your loan could not be approved.\n\n"
-                f"Reason: {result.get('reason', 'Not eligible as per policy.')}"
-            )
+            reply = "We couldn’t approve these terms. " + result.get("reason", "The application did not meet this product’s requirements.")
             return {"reply": reply, "state": state, "decision": decision}
 
         # =====================================================
@@ -266,39 +270,12 @@ class ChatAgent:
                     pan=state["pan"], loan_amount=state["loan_amount"],
                     monthly_income=state["monthly_income"], tenure_months=state["tenure_months"],
                 )
-                for worker in ("SALES", "KYC", "CREDIT", "SANCTION"):
-                    if worker not in agents_consulted:
-                        agents_consulted.append(worker)
-                    if worker == decision["stage"]:
-                        break
                 state["application_id"] = decision["application_id"]
                 state["decision"] = decision
-                state["agents_consulted"] = agents_consulted
+                state["agents_consulted"] = decision.get("trace", [])
                 if decision["result"].get("status") == "HOLD":
                     state["stage"] = "AWAITING_SALARY_SLIP"
                     return {"reply": decision["result"]["reason"], "state": state, "decision": decision}
-                # Route ABOVE_MAXIMUM rejection to counter-offer state
-                if decision["result"].get("reason_code") == "ABOVE_MAXIMUM":
-                    pre_approved = decision["result"].get("preapproved_limit", 0)
-                    state["pre_approved_limit"] = pre_approved
-                    state["stage"] = "COUNTER_OFFER"
-                    return {"reply": (
-                        f"The requested amount of ₹{state['loan_amount']:,.0f} exceeds twice your "
-                        f"pre-approved limit of ₹{pre_approved:,}.\n\n"
-                        f"Here are your options:\n"
-                        f"• Instant approval: up to ₹{pre_approved:,}\n"
-                        f"• With salary slip: up to ₹{2*pre_approved:,}\n\n"
-                        f"Would you like to adjust your loan amount?"
-                    ), "state": state, "decision": decision}
-                # Route LOW_SCORE rejection to graceful rejection state
-                if decision["result"].get("reason_code") == "LOW_SCORE":
-                    state["stage"] = "REJECTED_LOW_SCORE"
-                    return {"reply": (
-                        "Unfortunately, your application could not be approved because your credit score "
-                        "is below 700, which is the minimum required by our policy.\n\n"
-                        "You can improve your score by maintaining timely payments and reducing outstanding debt. "
-                        "Feel free to ask any questions about our products."
-                    ), "state": state, "decision": decision}
                 state["stage"] = "DONE"
             except Exception:
                 state["stage"] = "HUMAN_REVIEW"
@@ -311,6 +288,52 @@ class ChatAgent:
         # FALLBACK
         # =====================================================
         return {"reply": "I could not restore that step. Your details are saved.", "state": state}
+
+    def _discuss_offer(self, message, state, offer, history):
+        decision = state["decision"]
+        credit = decision["result"]
+        limit = credit["preapproved_limit"]
+        amount, months = offer["loan_amount"], offer["tenure_months"]
+        words = message.strip().lower().rstrip(".!")
+        if words in ("no", "decline", "no thanks", "cancel", "stop", "cancel application"):
+            state.update(stage="DONE", offer_declined=True)
+            return {"reply": "Understood. I’ll leave the original application closed.", "state": state}
+        terms = self.entity_extractor.extract(message)
+        requested = terms.amount is not None and not ("?" in words or words.startswith(("what", "how", "why", "can")))
+        if requested or words in ("yes", "accept", "accept offer", "review revised terms", "use pre-approved limit"):
+            if requested:
+                amount = terms.amount
+                months = terms.tenure_months or months
+                check = self.master_agent.validate_loan_params(amount, months)
+                if terms.raw_matches.get("ambiguous") or terms.raw_matches.get("fractional_months"):
+                    return {"reply": "Please specify one amount and one whole-month tenure.", "state": state}
+                if check["status"] != "VALID" or amount > offer["loan_amount"]:
+                    return {"reply": f"Please choose a supported amount up to ₹{offer['loan_amount']:,.0f} and a tenure from 6 to 60 months.", "state": state}
+            if words == "use pre-approved limit":
+                amount = min(limit, amount)
+                if self.master_agent.validate_loan_params(amount, months)["status"] != "VALID":
+                    return {"reply": "That amount is outside the available product range.", "state": state}
+            state["previous_trace"] = [*state.get("previous_trace", []), *decision.get("trace", []), "REVISED_TERMS"]
+            for key in ("decision", "application_id", "human_confirmed", "submission_key", "offer_declined"):
+                state.pop(key, None)
+            state.update(loan_amount=amount, tenure_months=months, stage="HUMAN_REVIEW")
+            return self._show_review_summary(state, history)
+        if words and any(term in words for term in ("what should", "what now", "next", "how", "approved", "why")):
+            if offer["requires_slip"]:
+                reply = (f"You can request up to ₹{limit:,.0f} within your existing offer, or review "
+                         f"₹{amount:,.0f} with a salary slip. For the larger option the EMI must fit within half "
+                         "your verified salary. Say ‘use pre-approved limit’ or ‘review revised terms’.")
+            else:
+                reply = f"A smaller request of ₹{amount:,.0f} is within your existing offer. Shall we review those terms?"
+        elif words in ("ok", "okay", "thanks", "thank you"):
+            reply = "Take your time. Say ‘review revised terms’ to see the smaller loan before deciding."
+        else:
+            prefix = ("The requested amount is above twice your pre-approved limit." if credit["reason_code"] == "ABOVE_MAXIMUM"
+                      else "The EMI on the original terms exceeds half your verified salary.")
+            summary = offer.get("summary") or self.master_agent.sales_agent.counter_offer(
+                credit, self.master_agent.credit_agent.calculate_emi)["summary"]
+            reply = f"{prefix} {summary} Would you like to review the revised terms?"
+        return {"reply": reply, "state": state, "decision": decision}
 
     def _quote(self, amount, months, income=None):
         rules = self.master_agent.sales_agent.supported_products["personal_loan"]
@@ -358,50 +381,6 @@ class ChatAgent:
         return (f"Estimated processing fee {rules['processing_fee']} "
                 f"(₹{amount*rules['fee_min_pct']/100:,.2f}–₹{amount*rules['fee_max_pct']/100:,.2f}).")
 
-    async def _handle_counter_offer(self, message, state, intent, history):
-        """Handle the COUNTER_OFFER state after ABOVE_MAXIMUM rejection."""
-        pre_approved = state.get("pre_approved_limit", 0)
-        words = message.strip().lower()
-
-        # Allow questions
-        if intent == Intent.ASK_QUESTION or "?" in message:
-            return {"reply": self._answer_question(message, history) +
-                    f"\n\nYour pre-approved limit is ₹{pre_approved:,}. "
-                    f"You can request up to ₹{pre_approved:,} for instant approval, "
-                    f"or up to ₹{2*pre_approved:,} with a salary slip.", "state": state}
-
-        # Try to extract a new loan amount
-        e = self.entity_extractor.extract(message, "collect_loan")
-        new_amount = e.amount
-        if new_amount is None:
-            # Check if user wants to accept the pre-approved limit
-            if re.search(r"\b(accept|pre.?approved|instant|1x|original)\b", words):
-                new_amount = float(pre_approved)
-            elif words in ("cancel", "no thanks", "no"):
-                state["stage"] = "CANCELLED"
-                return {"reply": "No problem. You can start a new chat whenever you're ready.", "state": state}
-
-        if new_amount is not None:
-            check = self.master_agent.validate_loan_params(new_amount, state.get("tenure_months", 24))
-            if check["status"] == "INVALID":
-                return {"reply": " ".join(check["reasons"]), "state": state}
-            if new_amount > 2 * pre_approved:
-                return {"reply": f"That amount still exceeds twice your pre-approved limit of ₹{pre_approved:,}. "
-                        f"Please choose an amount up to ₹{2*pre_approved:,}, or type 'cancel' to exit.",
-                        "state": state}
-            state["loan_amount"] = new_amount
-            self._update_estimate(state)
-            state.pop("submission_key", None)
-            state.pop("human_confirmed", None)
-            state.pop("decision", None)
-            state["stage"] = "HUMAN_REVIEW"
-            return self._show_review_summary(state, history)
-
-        return {"reply": f"Your pre-approved limit is ₹{pre_approved:,}.\n\n"
-                f"• Instant approval: request up to ₹{pre_approved:,}\n"
-                f"• With salary slip: request up to ₹{2*pre_approved:,}\n\n"
-                "How much would you like to borrow?", "state": state}
-
     async def _draft(self, message, state, intent, history):
         def respond(reply):
             return {"reply": reply, "state": state}
@@ -431,6 +410,9 @@ class ChatAgent:
             state.update(pan=record.pan, journey="preset", stage="COLLECT_INCOME")
             stage = state["stage"]
             message = words = ""
+        if stage == "CONSULTATION" and state.get("discovery_asked") and not state.get("purpose"):
+            if not any(ch.isdigit() for ch in words) and "?" not in words:
+                state["sales_focus"] = self.master_agent.sales_agent.discovery_focus(words, self.llm_service)
         question = "?" in words or "compare" in words or words.startswith(("what if", "compare", "can i afford"))
         budget = re.search(r"(?:emi|monthly payment|monthly instalment)\s*(?:under|below|of|around|up to)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\b", words)
         detail_slot = next((k for k, (step, _) in PROMPTS.items() if step == stage), None)
@@ -457,6 +439,12 @@ class ChatAgent:
         updates = {k: v for k, v in dict(pan=e.pan, monthly_income=e.income, loan_amount=e.amount,
                                          tenure_months=e.tenure_months).items() if v is not None}
         updates.update(details)
+        if stage == "COLLECT_PAN" and not e.pan:
+            digits = details.get("phone") or message.strip()
+            crm = self.master_agent.kyc_agent.lookup_customer(digits) if re.fullmatch(r"(?:\+91)?[\d -]{10,14}", digits) else None
+            if crm and crm["status"] == "FOUND":
+                updates = {**details, "pan": crm["pan"]}
+                updates.pop("phone", None)
         if e.raw_matches.get("fractional_months"):
             return respond(f"That comes to {e.raw_matches['fractional_months']} months. Please choose a whole number of months between 6 and 60.")
         if e.raw_matches.get("ambiguous"):
@@ -534,12 +522,16 @@ class ChatAgent:
             if state.get("phone") and state.get("address"):
                 state["stage"] = "PROCESSING"
                 return await self.handle_message("", state, history)
+            crm = self.master_agent.kyc_agent.lookup_customer(state["pan"])
+            if crm["status"] == "FOUND" and crm["city"]:
+                state["confirm_crm"] = True
+                return respond(f"{crm['name'].split()[0]}, your registered phone ends in {crm['phone'][-4:]} "
+                               f"and your address is in {crm['city']}. Are both still current?")
             return respond("What phone number is registered to your profile?")
         if intent == Intent.FRUSTRATED and not updates:
             return respond("I understand this is frustrating. Your details are saved. How can I help?")
         if not updates and stage == "CONSULTATION" and intent == Intent.GREETING:
-            return respond(f"Welcome! I'm here to help you with a personal loan. "
-                           f"What would you like to use the loan for, and how much would you like to borrow?")
+            return respond(f"Welcome! How much would you like to borrow for your {state.get('campaign', 'personal loan')}? I can compare monthly repayments.")
         if updates.keys() & {"loan_amount", "tenure_months"}:
             check = self.master_agent.validate_loan_params(updates.get("loan_amount", state.get("loan_amount", 100000)),
                                                           updates.get("tenure_months", state.get("tenure_months", 24)))
@@ -552,11 +544,6 @@ class ChatAgent:
                 state["journey"] = "preset"
                 state.pop("phone", None)
                 state.pop("address", None)
-                # CRM-first: fetch profile and ask user to confirm
-                crm_result = self.master_agent.kyc_agent.lookup_customer(updates["pan"])
-                if crm_result["status"] == "FOUND":
-                    state["crm_profile"] = crm_result
-                    state["pre_approved_limit"] = crm_result["pre_approved_limit"]
             else:
                 state["journey"] = "personal"
             state.pop("profile", None)
@@ -576,18 +563,18 @@ class ChatAgent:
             if not amount:
                 return respond("How much would you like to borrow? I can compare monthly repayments.")
             months = state.get("tenure_months")
-            # If tenure was just selected from comparison, acknowledge and advance
-            if months and "tenure_months" in updates and state.get("comparison_months"):
-                self._update_estimate(state)
-                state.pop("comparison_months", None)
-                emi = state["estimated_emi"]
-                return respond(f"Great, {months} months selected — EMI ₹{emi:,.2f}. "
-                               f"Say 'apply' when you're ready to start your application.")
             choices = [months] if months else [24, 36]
             state["comparison_months"] = list(dict.fromkeys([24, 36, *choices]))
             if months:
                 self._update_estimate(state)
-            return respond("\n".join(self._quote(amount, n, state.get("monthly_income")) for n in choices) +
+                if "tenure_months" in updates:
+                    return respond(f"I’ve selected {months} months at ₹{state['estimated_emi']:,.2f} per month. "
+                                   "Shall I check which offer you qualify for?")
+            if not state.get("purpose") and not state.get("discovery_asked") and not months and not state.get("monthly_income"):
+                state["discovery_asked"] = True
+                return respond("What are you planning to use the loan for? I can tailor the comparison, or you can say ‘compare repayments’.")
+            pitch = self.master_agent.sales_agent.comparison_intro(state.get("purpose") or state.get("sales_focus"))
+            return respond(pitch + "\n".join(self._quote(amount, n, state.get("monthly_income")) for n in choices) +
                            "\n" + self._fees(amount) + " Choose a tenure, or say ‘apply’ to start your application.")
         if state.get("loan_amount") and state.get("tenure_months"):
             self._update_estimate(state)

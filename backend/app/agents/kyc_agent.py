@@ -58,12 +58,13 @@ class KycAgent:
         """CRM-first lookup: find customer by phone or PAN and return profile for confirmation."""
         profile = self.crm_service.lookup_by_identifier(identifier)
         if profile is None:
-            logger.info("CRM lookup failed", identifier=identifier[:4] + "***")
+            logger.info("CRM lookup failed")
             return {"status": "NOT_FOUND", "reason": "No matching customer found in our records."}
         logger.info("CRM lookup success", customer_id=profile["customer_id"])
         return {
             "status": "FOUND",
             "name": profile["name"],
+            "city": profile.get("city", ""),
             "address": profile["address"],
             "phone": profile["phone"],
             "pan": profile["pan"],

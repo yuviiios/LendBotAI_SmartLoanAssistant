@@ -13,6 +13,16 @@ const descriptions = [
   "Receive your approval document",
 ];
 
+const workerLabels = {
+  REVISED_TERMS: "Customer reopened review with revised terms",
+  SALES: "Sales checked the requested terms",
+  KYC: "Verification checked CRM details",
+  CREDIT: "Underwriting evaluated the request",
+  SALES_REVIEW: "Sales reviewed alternative terms",
+  SALARY_VERIFIED: "Verification matched the salary slip",
+  SANCTION: "Sanction letter generated",
+};
+
 export default function ApplicationPanel({ view }) {
   const {
     stage,
@@ -63,6 +73,12 @@ export default function ApplicationPanel({ view }) {
           })}
         </ol>
       </section>
+      {(view.trace.length > 0 || view.previousTrace.length > 0) && (
+        <details className="panel agent-trace">
+          <summary>Agent trace</summary>
+          <ol>{[...view.previousTrace, ...view.trace].map((step, i) => <li key={i}>{workerLabels[step] || step}</li>)}</ol>
+        </details>
+      )}
       <section className="terms" aria-label="Loan terms">
         <div className="terms-title">
           <span className="small-label">

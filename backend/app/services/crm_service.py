@@ -33,6 +33,7 @@ class CRMService:
             "customer_id": customer.customer_id,
             "pan": customer.pan,
             "name": customer.name,
+            "city": getattr(customer, "city", ""),
             "phone": customer.phone,
             "address": customer.address,
             "pre_approved_limit": customer.preapproved_limit,
