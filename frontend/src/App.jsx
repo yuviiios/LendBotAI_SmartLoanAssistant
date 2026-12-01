@@ -44,7 +44,7 @@ function App() {
 
   function restore(data) {
     revision.current = data.revision;
-    setView(applicationView(data.state, data.decision));
+    setView(applicationView(data.state, data.decision, view, data.progress));
     setMessages(data.history.map(({ role, content }) => ({
       role: role === "user" ? "user" : "bot", text: content,
     })));
@@ -106,7 +106,10 @@ function App() {
       if (!response.ok)
         throw new Error(decision.detail || "Upload failed. Please try again.");
       const result = decision.result;
-      setView(applicationView({}, decision, view));
+      setView(applicationView({}, decision, view, {
+        stage: result.status === "SANCTIONED" ? 3 : 2,
+        status: result.status === "SANCTIONED" ? "Approved" : "Review outcome",
+      }));
       setMessages((previous) => [
         ...previous,
         {
@@ -189,7 +192,7 @@ function App() {
         { role: "bot", text: data.reply || "Something went wrong." },
       ]);
 
-      const next = applicationView(data.state, data.state?.decision, view);
+      const next = applicationView(data.state, data.state?.decision, view, data.progress);
       setView(next);
       setPending(
         data.state?.stage === "AWAITING_SALARY_SLIP"

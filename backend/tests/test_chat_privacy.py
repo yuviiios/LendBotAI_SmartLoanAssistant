@@ -68,3 +68,13 @@ def test_owner_history_shows_entered_pan_but_keeps_assistant_summary_masked():
     restored = safe_history(history, {"pan": "CTYPT0597G"})
     assert restored[0]["content"] == "CTYPT0597G"
     assert restored[1]["content"] == "PAN: CT*******G"
+
+
+def test_application_progress_maps_authoritative_backend_stages():
+    from app.services.privacy import application_progress
+
+    assert application_progress({"stage": "AWAITING_SALARY_SLIP"}, {"result": {"status": "HOLD"}}) == {
+        "stage": 2, "status": "Salary slip required"}
+    assert application_progress({}, {"stage": "SANCTION", "result": {"status": "SANCTIONED"}}) == {
+        "stage": 3, "status": "Approved"}
+    assert application_progress({"stage": "CANCELLED"}) == {"stage": 0, "status": "Closed"}

@@ -1,6 +1,6 @@
 from app.nlp.applicant_slots import LABEL
 from app.services.access import principal
-from app.services.privacy import redact, safe_history, public_state
+from app.services.privacy import redact, safe_history, public_state, application_progress
 from time import perf_counter
 import asyncio
 import re
@@ -97,7 +97,9 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)
         logger.info("chat_turn", stage=state.get("stage", "COLLECT_PAN"), campaign=state.get("campaign"),
                     elapsed_ms=round((perf_counter() - started) * 1000), revision=revision)
-        return dict(result, state=public_state(result["state"]), user_message=content, revision=revision)
+        return dict(result, state=public_state(result["state"]),
+                    progress=application_progress(result["state"], result.get("decision")),
+                    user_message=content, revision=revision)
     except TurnConflict:
         raise HTTPException(409, "Another turn updated this chat. Refresh to see the latest reply.")
 
@@ -127,7 +129,8 @@ def restore_chat(session_id: str):
         view["decision"] = decision
         if decision.get("result", {}).get("status") not in ("HOLD", "CANCELLED"):
             view["stage"] = "COUNTER_OFFER" if decision.get("counter_offer") and not state.get("offer_declined") else "DONE"
-    return {"history": safe_history(history, state), "state": view, "decision": decision, "revision": row["revision"]}
+    return {"history": safe_history(history, state), "state": view, "decision": decision,
+            "progress": application_progress(state, decision), "revision": row["revision"]}
 
 
 @router.get("/chat/{session_id}/pan")

@@ -48,3 +48,21 @@ def public_state(state):
     if state.get("pan"):
         view["masked_pan"] = redact(state["pan"], {})
     return view
+
+
+def application_progress(state, decision=None):
+    """Map workflow state to the user's four application milestones."""
+    decision = decision or state.get("decision") or {}
+    stage = state.get("stage") or decision.get("stage")
+    status = (decision.get("result") or {}).get("status")
+    if status == "SANCTIONED" or stage == "SANCTION":
+        return {"stage": 3, "status": "Approved"}
+    if stage == "CANCELLED" or status == "CANCELLED":
+        return {"stage": 0, "status": "Closed"}
+    if stage == "AWAITING_SALARY_SLIP" or status == "HOLD":
+        return {"stage": 2, "status": "Salary slip required"}
+    if stage in ("CREDIT", "SALES_REVIEW", "COUNTER_OFFER", "DONE", "REJECTED_LOW_SCORE"):
+        return {"stage": 2, "status": "Review outcome" if status in ("REJECT", "FAILED", "ESCALATE") else "In progress"}
+    if stage in ("KYC", "COLLECT_PHONE", "COLLECT_ADDRESS", "PROCESSING"):
+        return {"stage": 1, "status": "In progress"}
+    return {"stage": 0, "status": "In progress"}

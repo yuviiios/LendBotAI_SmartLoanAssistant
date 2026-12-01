@@ -1,20 +1,20 @@
-export function applicationView(state = {}, decision = {}, previous = {}) {
+export function applicationView(state = {}, decision = {}, previous = {}, progress = null) {
   const result = decision?.result || {};
   const approved = result.status === "SANCTIONED";
   const declined = ["FAILED", "INCOMPLETE", "REJECT", "ESCALATE"].includes(
     result.status,
   );
   const closed = state.stage === "CANCELLED" || result.status === "CANCELLED";
-  const stage = approved
+  const backendStage = state.stage || decision?.stage;
+  const stage = progress?.stage ?? (approved || backendStage === "SANCTION"
     ? 4
-    : decision?.stage === "CREDIT"
-      ? 2
-      : decision?.stage === "KYC" ||
-          ["COLLECT_PHONE", "COLLECT_ADDRESS"].includes(state.stage)
-        ? 1
-        : state.stage || decision?.stage
-          ? 0
-          : previous.stage || 0;
+    : ["AWAITING_SALARY_SLIP", "HOLD"].includes(backendStage) || decision?.result?.status === "HOLD"
+      ? 3
+      : ["CREDIT", "SALES_REVIEW", "COUNTER_OFFER", "DONE", "REJECTED_LOW_SCORE"].includes(backendStage) || decision?.stage === "CREDIT"
+        ? 2
+        : ["KYC", "COLLECT_PHONE", "COLLECT_ADDRESS", "PROCESSING"].includes(backendStage)
+          ? 1
+          : backendStage ? 0 : previous.stage || 0);
   return {
     stage,
     options: state.stage === "CONSULTATION" ? state.comparison_months || [] : [],
@@ -26,7 +26,7 @@ export function applicationView(state = {}, decision = {}, previous = {}) {
     closed,
     declined,
     approved,
-    status: closed
+    status: progress?.status || (closed
       ? "Closed"
       : state.stage === "COUNTER_OFFER" ? "Revised offer available" : declined
         ? "Review outcome"
@@ -34,7 +34,7 @@ export function applicationView(state = {}, decision = {}, previous = {}) {
           ? "Approved"
           : result.status === "HOLD"
             ? "Salary slip required"
-            : "In progress",
+          : "In progress"),
     limit: result.preapproved_limit ?? (approved ? previous.limit : null),
     score: result.score ?? result.approved_score,
     emi: result.emi ?? result.approved_emi ?? state.estimated_emi,
