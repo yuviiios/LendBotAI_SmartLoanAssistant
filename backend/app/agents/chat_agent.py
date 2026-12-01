@@ -194,6 +194,13 @@ class ChatAgent:
             return await self.handle_message("", state, history)
 
         if stage in {value[0] for value in DRAFT_FIELDS.values()} | {"CONSULTATION", "HUMAN_REVIEW"}:
+            # Keep the conversation anchored to lending while still allowing
+            # volunteered details and questions to be handled by the slot parser.
+            extracted = self.entity_extractor.extract(message)
+            if (intent == Intent.OUT_OF_SCOPE or confidence < 0.55) and not any((extracted.pan, extracted.amount,
+                    extracted.income, extracted.tenure_months, extracted.phone)):
+                return {"reply": ("I can help with personal-loan options, repayment estimates, eligibility, "
+                                  "and your application. What would you like to explore?"), "state": state}
             return await self._draft(message, state, intent, history)
 
         if stage == "AWAITING_SALARY_SLIP":

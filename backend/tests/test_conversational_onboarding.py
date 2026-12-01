@@ -14,6 +14,29 @@ def test_contact_extraction_preserves_separate_financial_values():
     assert "30k" in terms and "12 Demo" not in terms
 
 
+def test_out_of_scope_question_gets_lending_redirect_without_changing_application():
+    client = TestClient(app)
+    session = str(uuid4())
+    response = client.post("/api/chat", json=dict(session_id=session, revision=0,
+                         message="How do I cook pasta?"))
+    assert response.status_code == 200
+    body = response.json()
+    assert "personal-loan options" in body["reply"]
+    assert body["state"]["stage"] == "CONSULTATION"
+    assert "loan_amount" not in body["state"]
+
+
+def test_loan_details_are_still_parsed_from_mixed_or_unfamiliar_messages():
+    client = TestClient(app)
+    session = str(uuid4())
+    response = client.post("/api/chat", json=dict(session_id=session, revision=0,
+                         message="I need 2 lakh for a loan and I like cooking pasta"))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["state"]["loan_amount"] == 200000
+    assert "estimated EMI" in body["reply"]
+
+
 def test_form_free_application_and_restored_pending_action():
     client = TestClient(app)
     session = str(uuid4())
