@@ -218,7 +218,7 @@ class ChatAgent:
             purpose_reply = stage == "CONSULTATION" and state.get("discovery_asked") and bool(message.strip())
             lending_request = bool(re.search(r"\b(?:loan|borrow|emi|repay|college|education|tuition)\b", message, re.I))
             pending_detail = stage in {step for step, _ in PROMPTS.values()} or bool(state.get("editing"))
-            control = message.strip().lower() in ("apply", "sup", "resume", "first one", "second one", "sample customers")
+            control = message.strip().lower() in ("apply", "start application", "sup", "resume", "first one", "second one", "sample customers")
             if intent == Intent.OUT_OF_SCOPE and not any((has_financial_detail, purpose_reply, lending_request, pending_detail, control)):
                 return {"reply": ("I can help with personal-loan options, repayment estimates, eligibility, "
                                   "and your application. What would you like to explore?"), "state": state}

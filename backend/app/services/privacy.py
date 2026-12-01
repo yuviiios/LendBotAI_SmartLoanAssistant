@@ -45,6 +45,13 @@ def safe_history(history, state):
 def public_state(state):
     view = {key: state[key] for key in ("stage", "editing", "loan_amount", "tenure_months",
             "estimated_emi", "annual_rate", "decision", "comparison_months", "previous_trace") if key in state}
+    view["quick_replies"] = []
+    if state.get("stage") == "CONSULTATION" and state.get("loan_amount"):
+        tenure = state.get("tenure_months")
+        if tenure in (24, 36):
+            view["quick_replies"] = ["Start application", f"Switch to {24 if tenure == 36 else 36} months"]
+        elif state.get("comparison_months"):
+            view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]] + ["Start application"]
     if state.get("pan"):
         view["masked_pan"] = redact(state["pan"], {})
     return view

@@ -17,7 +17,7 @@ export function applicationView(state = {}, decision = {}, previous = {}, progre
           : backendStage ? 0 : previous.stage || 0);
   return {
     stage,
-    options: state.stage === "CONSULTATION" ? state.comparison_months || [] : [],
+    options: state.quick_replies || [],
     previousTrace: state.previous_trace || (!state.stage ? previous.previousTrace : []) || [],
     trace: decision?.trace || [],
     offer: state.stage === "COUNTER_OFFER" || (!state.stage && decision?.counter_offer),

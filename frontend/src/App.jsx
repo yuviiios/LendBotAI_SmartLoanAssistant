@@ -18,7 +18,7 @@ async function readJson(response) {
   if (!response.headers.get("content-type")?.includes("application/json")) throw new Error(fallback);
   let data;
   try { data = await response.json(); } catch { throw new Error(fallback); }
-  if (!response.ok && response.status !== 409 && response.status !== 404) throw new Error(fallback);
+  if (data?.error === true || (!response.ok && response.status !== 409 && response.status !== 404)) throw new Error(fallback);
   return data;
 }
 
@@ -186,7 +186,7 @@ function App() {
       }
       if (response.status === 409) {
         const latest = await fetch(apiUrl + "/api/chat/" + sessionId, { credentials: "include" });
-        if (latest.ok) restore(await readJson(latest));
+        if (latest.ok) { const saved = await readJson(latest); revision.current = saved.revision; }
       }
       if (!response.ok)
         throw new Error(
@@ -338,9 +338,8 @@ function App() {
               ))}
               {!accessError && !isLoading && view.options.length > 0 && (
                 <div className="starters" aria-label="Repayment options">
-                  {view.options.map(months =>
-                    <button key={months} onClick={() => sendMessage(months + " months")}>{months} months</button>)}
-                  <button onClick={() => sendMessage("apply")}>Start application</button>
+                  {view.options.map(label =>
+                    <button key={label} onClick={() => sendMessage(label)}>{label}</button>)}
                 </div>
               )}
               {!accessError && view.offer && !isLoading && (
