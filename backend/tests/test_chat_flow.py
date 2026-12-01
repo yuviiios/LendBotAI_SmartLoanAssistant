@@ -13,6 +13,22 @@ def test_chat_state_rejects_unknown_workflow_stage():
         validate_chat_state({"stage": "NOT_A_STAGE"})
 
 
+@pytest.mark.asyncio
+async def test_short_purpose_answer_reaches_sales_discovery():
+    master = MagicMock()
+    master.sales_agent.discovery_focus.return_value = "wedding"
+    master.sales_agent.comparison_intro.return_value = "For a wedding budget, leave room for costs beyond the EMI. "
+    master.sales_agent.supported_products = {"personal_loan": {"interest_rate": 14,
+        "processing_fee": "1-2%", "fee_min_pct": 1, "fee_max_pct": 2}}
+    master.credit_agent.calculate_emi.return_value = 14300
+    master.validate_loan_params.return_value = {"status": "VALID"}
+    chat = ChatAgent(master, MagicMock())
+    state = {"stage": "CONSULTATION", "loan_amount": 300000, "discovery_asked": True}
+    result = await chat.handle_message("wedding", state, [])
+    assert state["purpose"] == "wedding"
+    assert "For a wedding budget" in result["reply"]
+
+
 @pytest.fixture
 def mock_llm():
     llm = MagicMock()
