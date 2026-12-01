@@ -1,5 +1,6 @@
 """Persist the graph at user-visible boundaries. A revision guards every transition."""
 import os
+import time
 from functools import lru_cache
 from uuid import uuid4
 
@@ -74,6 +75,25 @@ def save_decision(row, decision, pdf=None):
         if changed.rowcount and pdf is not None:
             conn.execute(letters.insert().values(id=row["id"], pdf=pdf))
     return load_application(row["id"])["decision"]
+
+
+def claim_salary_resume(row, digest):
+    """Atomically claim a HOLD revision so duplicate uploads cannot run twice."""
+    claimed = dict(row["decision"], resume_digest=digest, resume_status="PROCESSING",
+                   resume_started_at=time.time())
+    with database().begin() as conn:
+        same_digest = applications.c.decision["resume_digest"].as_string() == digest
+        expired_claim = applications.c.decision["resume_started_at"].as_float() < time.time() - 60
+        changed = conn.execute(update(applications).where(
+            applications.c.id == row["id"],
+            applications.c.revision == row["revision"],
+            (applications.c.decision["result"]["status"].as_string() == "HOLD") |
+            ((applications.c.decision["resume_status"].as_string() == "PROCESSING") &
+             same_digest & expired_claim),
+        ).values(decision=claimed, revision=row["revision"] + 1))
+    if changed.rowcount:
+        return load_application(row["id"]), True
+    return load_application(row["id"]), False
 
 
 def cancel_pending(application_id):

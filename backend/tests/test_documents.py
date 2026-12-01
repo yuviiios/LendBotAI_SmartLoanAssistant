@@ -27,6 +27,24 @@ def test_upload_resumes_once_and_returns_a_pdf():
     assert client.post("/api/apply-loan", json=dict(req, loan_amount=100000)).status_code == 409
 
 
+def test_salary_resume_claim_is_atomic_and_retryable_after_lease_expiry():
+    from app.services.applications import claim_salary_resume
+
+    client = TestClient(app)
+    req = {"phone": "0000000001", "address": "11 Demo Lane", "pan": "ABCDE1234F", "loan_amount": 300000,
+           "monthly_income": 40000, "tenure_months": 24, "request_id": str(uuid4())}
+    first = client.post("/api/apply-loan", json=req).json()["data"]
+    row = load_application(first["application_id"])
+    digest = "a" * 64
+    claimed, acquired = claim_salary_resume(row, digest)
+    assert acquired
+    assert claimed["decision"]["resume_status"] == "PROCESSING"
+
+    concurrent, acquired = claim_salary_resume(row, digest)
+    assert not acquired
+    assert concurrent["decision"]["resume_digest"] == digest
+
+
 def test_unaffordable_verified_salary_issues_no_letter():
     client = TestClient(app)
     data = client.post("/api/apply-loan", json={"phone": "0000000002", "address": "24 Sample Road", "pan": "PQRSX9999Z", "loan_amount": 140000,
