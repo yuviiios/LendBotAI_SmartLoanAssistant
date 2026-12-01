@@ -159,6 +159,7 @@ function App() {
 
     const userMessage = { role: "user", text: message };
 
+    setMessages(prev => [...prev, userMessage]);
     setInput("");
     setIsLoading(true);
 
@@ -198,7 +199,6 @@ function App() {
 
       setMessages((prev) => [
         ...prev,
-        { ...userMessage, text: data.user_message || "Message received" },
         { role: "bot", text: data.reply || "Something went wrong." },
       ]);
 

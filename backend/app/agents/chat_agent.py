@@ -219,7 +219,7 @@ class ChatAgent:
             lending_request = bool(re.search(r"\b(?:loan|borrow|emi|repay|college|education|tuition)\b", message, re.I))
             pending_detail = stage in {step for step, _ in PROMPTS.values()} or bool(state.get("editing"))
             control = message.strip().lower() in ("apply", "start application", "sup", "resume", "first one", "second one", "sample customers")
-            if intent == Intent.OUT_OF_SCOPE and not any((has_financial_detail, purpose_reply, lending_request, pending_detail, control)):
+            if intent == Intent.OUT_OF_SCOPE and confidence >= 0.55 and not any((has_financial_detail, purpose_reply, lending_request, pending_detail, control)):
                 return {"reply": ("I can help with personal-loan options, repayment estimates, eligibility, "
                                   "and your application. What would you like to explore?"), "state": state}
             return await self._draft(message, state, intent, history)
@@ -613,9 +613,6 @@ class ChatAgent:
                 if "tenure_months" in updates:
                     return respond(f"I’ve selected {months} months at ₹{state['estimated_emi']:,.2f} per month. "
                                    "Shall I check which offer you qualify for?")
-            if not state.get("purpose") and not state.get("discovery_asked") and not state.get("discovery_completed") and not months and not state.get("monthly_income"):
-                state["discovery_asked"] = True
-                return respond("What are you planning to use the loan for? I can tailor the comparison, or you can say ‘compare repayments’.")
             state["comparison_months"] = choices
             pitch = self.master_agent.sales_agent.comparison_intro(state.get("purpose") or state.get("sales_focus"))
             return respond(pitch + "\n".join(self._quote(amount, n, state.get("monthly_income")) for n in choices) +
