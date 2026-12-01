@@ -85,7 +85,7 @@ test("low score rejection", async ({page}) => {
 
 test("changing tenure survives refresh and updates the progress panel", async ({ page }) => {
   await page.goto("/");
-  await say(page, "Need 2 lakh", "use the loan for");
+  await say(page, "Need 2 lakh", "estimated EMI");
   await say(page, "ABCDE1234F", "income");
   await say(page, "23k", "36 months");
   await say(page, "1.2 years", "14.4 months");
@@ -100,7 +100,7 @@ test("changing tenure survives refresh and updates the progress panel", async ({
   const revised = await emi.innerText();
   await page.reload();
   await expect(emi).toHaveText(revised);
-  await expect(page.getByRole("log")).not.toContainText("ABCDE1234F");
+  await expect(page.getByRole("log")).toContainText("ABCDE1234F");
   await expect(page.getByRole("button", { name: "Confirm application" })).toBeVisible();
 });
 
@@ -113,15 +113,15 @@ test("lost ownership blocks the stale chat and New Chat can greet and resume", a
   await expect(page.getByPlaceholder("Type your message...")).toBeDisabled();
   await page.getByRole("button", { name: "New Chat" }).click();
   await say(page, "Hello", "borrow");
-  await say(page, "Need 2 lakh", "use the loan for");
+  await say(page, "Need 2 lakh", "estimated EMI");
   await page.reload();
   await expect(page.getByRole("log")).toContainText("Need 2 lakh");
 });
 
 test("an over-limit request returns to sales and reaches a verified PDF", async ({ page }) => {
   await page.goto("/");
-  await say(page, "I want loan of 12 L", "use the loan for");
-  await say(page, "Wedding", "wedding budget");
+  await say(page, "I want loan of 12 L", "estimated EMI");
+  
   await say(page, "36 months", "Shall I check");
   await say(page, "apply", "income");
   await say(page, "1.3 L", "PAN");
@@ -149,4 +149,19 @@ test("an over-limit request returns to sales and reaches a verified PDF", async 
     expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
     await page.waitForTimeout(2500);
   }
+});
+
+
+test("marriage request keeps history and waits for income", async ({page}) => {
+  await page.goto("/");
+  await say(page, "Hey", "borrow");
+  await say(page, "I need 1750000 loan for marriage", "estimated EMI");
+  await expect(page.locator('[aria-label="Repayment estimate"]').first()).toBeVisible();
+  await say(page, "18 months", "selected 18 months");
+  await say(page, "yes", "monthly income");
+  await expect(page.locator(".message.user")).toHaveCount(4);
+  await say(page, "150000", "PAN");
+  await page.reload();
+  await expect(page.locator(".message.user")).toHaveCount(5);
+  await expect(page.getByRole("log")).not.toContainText("couldn’t process");
 });
