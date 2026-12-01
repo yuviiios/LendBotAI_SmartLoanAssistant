@@ -419,7 +419,11 @@ class ChatAgent:
             message = words = ""
         if stage == "CONSULTATION" and state.get("discovery_asked") and not state.get("purpose"):
             if not any(ch.isdigit() for ch in words) and "?" not in words:
-                state["sales_focus"] = self.master_agent.sales_agent.discovery_focus(words, self.llm_service)
+                focus = self.master_agent.sales_agent.discovery_focus(words, self.llm_service)
+                if focus != "general":
+                    state["sales_focus"] = focus
+                    state["purpose"] = focus
+                state.pop("discovery_asked", None)
         question = "?" in words or "compare" in words or words.startswith(("what if", "compare", "can i afford"))
         budget = re.search(r"(?:emi|monthly payment|monthly instalment)\s*(?:under|below|of|around|up to)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\b", words)
         detail_slot = next((k for k, (step, _) in PROMPTS.items() if step == stage), None)
@@ -470,7 +474,9 @@ class ChatAgent:
                     check = self.master_agent.validate_loan_params(amount, n)
                     if check["status"] == "INVALID":
                         return respond(" ".join(check["reasons"]))
-                comparison = "\n".join(self._quote(amount, n, income) for n in choices)
+                intro = self.master_agent.sales_agent.comparison_intro(
+                    state.get("purpose") or state.get("sales_focus"))
+                comparison = intro + "\n".join(self._quote(amount, n, income) for n in choices)
                 if stage == "CONSULTATION":
                     state.update(loan_amount=amount, comparison_months=choices)
                     if income:

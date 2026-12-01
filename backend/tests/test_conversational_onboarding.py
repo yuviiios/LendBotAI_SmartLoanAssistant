@@ -37,6 +37,51 @@ def test_loan_details_are_still_parsed_from_mixed_or_unfamiliar_messages():
     assert "estimated EMI" in body["reply"]
 
 
+def test_purpose_discovery_is_carried_into_repayment_comparison():
+    from app.agents.chat_agent import ChatAgent
+
+    class Sales:
+        supported_products = {"personal_loan": {"interest_rate": 14, "processing_fee": "1-2%",
+            "fee_min_pct": 1, "fee_max_pct": 2}}
+
+        @staticmethod
+        def discovery_focus(message, llm):
+            return "wedding" if "wedding" in message else "general"
+
+        @staticmethod
+        def comparison_intro(purpose):
+            return "For a wedding budget, leave room for costs beyond the EMI. " if purpose == "wedding" else ""
+
+    class Credit:
+        @staticmethod
+        def calculate_emi(amount, rate, months):
+            return 10000
+
+    class Master:
+        sales_agent = Sales()
+        credit_agent = Credit()
+
+        @staticmethod
+        def get_product_info():
+            return {"products": [{"interest_rate": "14% p.a.", "processing_fee": "1-2%", "prepayment": "Allowed"}]}
+
+        @staticmethod
+        def validate_loan_params(amount, months):
+            return {"status": "VALID"}
+
+    class LLM:
+        @staticmethod
+        def chat(**kwargs):
+            raise AssertionError("Clear purpose should be classified by deterministic phrase matching")
+
+    agent = ChatAgent(Master(), LLM())
+    state = {"stage": "CONSULTATION", "loan_amount": 300000, "discovery_asked": True}
+    result = __import__("asyncio").run(agent.handle_message("wedding", state, []))
+    assert state["purpose"] == "wedding"
+    assert "For a wedding budget" in result["reply"]
+    assert "24 months at 14% p.a." in result["reply"]
+
+
 def test_form_free_application_and_restored_pending_action():
     client = TestClient(app)
     session = str(uuid4())
