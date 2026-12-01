@@ -4,7 +4,7 @@ import { applicationView } from "./applicationView";
 import "./App.css";
 
 const configuredApi = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
-const hostedApi = "https://loan-chatbot-0kt2.onrender.com";
+const hostedApi = "https://lendbotai-smartloanassistant.onrender.com";
 const useProxy = import.meta.env.PROD && location.hostname.endsWith(".vercel.app") &&
   (!configuredApi || configuredApi === hostedApi);
 const defaultApi = useProxy ? "" : configuredApi;
