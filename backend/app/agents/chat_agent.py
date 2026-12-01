@@ -147,6 +147,8 @@ class ChatAgent:
                     user_message=json.dumps({"message": message, "state": {k: state.get(k) for k in ("stage", "loan_amount", "tenure_months", "monthly_income", "purpose")}, "history": history[-8:]}, default=str),
                     schema=ConversationPlan)
                 state["llm_status"] = "success"
+                if plan.action == "out_of_scope":
+                    return {"reply": "I can help with personal loans, repayments, eligibility and your application. Your saved loan details are unchanged.", "state": state}
                 if plan.action == "apply" and stage == "CONSULTATION":
                     message = "apply"
                 elif plan.action != "out_of_scope" and not CONFIRM.fullmatch(message.strip()):

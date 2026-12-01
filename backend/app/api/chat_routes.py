@@ -64,7 +64,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         private_reply = state.get("stage") in ("COLLECT_PHONE", "COLLECT_ADDRESS", "COLLECT_NAME",
                                                "DRAFT_PHONE", "DRAFT_ADDRESS")
         private_label = any(match.lastgroup in ("name", "address", "phone") for match in LABEL.finditer(req.message))
-        content = ("[applicant details supplied]" if private_reply or private_label or
+        content = ("[applicant details supplied]" if (private_reply and not state.get("confirm_crm")) or private_label or
                    state.get("editing") in ("name", "phone", "address") else redact(req.message, state, show_pan=True))
         history = safe_history(row["history"], state) + [{"role": "user", "content": content}]
         try:
