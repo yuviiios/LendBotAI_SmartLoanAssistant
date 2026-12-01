@@ -62,6 +62,11 @@ class ChatState(ApplicantSlots, total=False):
     decision: dict
 
 
+class ConversationPlan(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    action: Literal["continue", "apply", "question", "change", "out_of_scope"]
+
+
 class QuestionTopic(BaseModel):
     topic: Literal["rate", "fees", "emi", "prepayment"]
     confidence: float = Field(strict=True, ge=0, le=1)
@@ -129,6 +134,19 @@ class ChatAgent:
                 if record["decision"]["stage"] == "SANCTION":
                     state["agents_consulted"] = list(dict.fromkeys(state.get("agents_consulted", []) + ["SANCTION"]))
 
+        # The model proposes conversational interpretation; tools validate all values.
+        if getattr(self.llm_service, "client", None) is not None and message.strip():
+            import json
+            try:
+                plan = ConversationPlan.model_validate_json(self.llm_service.chat(
+                    system_prompt="Interpret the customer turn using the saved state and recent conversation. Return JSON: message (a normalized customer request preserving every supplied detail), action (continue, apply, question, change, out_of_scope). Resolve yes only against the last assistant question. Never invent values or approve a loan. Do not change identifiers.",
+                    user_message=json.dumps({"message": message, "state": {k: state.get(k) for k in ("stage", "loan_amount", "tenure_months", "monthly_income", "purpose")}, "history": history[-8:]}, default=str)))
+                if plan.action == "apply" and stage == "CONSULTATION":
+                    message = "apply"
+                elif plan.action != "out_of_scope":
+                    message = plan.message
+            except Exception:
+                logger.info("conversation_planner_fallback")
         # NLP analysis
         intent, confidence = self.intent_classifier.predict(message)
         state["last_intent"] = {"intent": intent.value, "confidence": round(confidence, 3)}

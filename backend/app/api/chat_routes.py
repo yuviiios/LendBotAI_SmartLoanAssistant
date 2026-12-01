@@ -94,6 +94,16 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         content = redact(content, draft, show_name=True, show_pan=True)
         history[-1]["content"] = content
         history.append({"role": "assistant", "content": result["reply"]})
+        cards = []
+        draft = result["state"]
+        if draft.get("loan_amount") and draft.get("stage") == "CONSULTATION":
+            agent = get_chat_agent()
+            rate = agent.master_agent.sales_agent.supported_products["personal_loan"]["interest_rate"]
+            for months in ([draft["tenure_months"]] if draft.get("tenure_months") else draft.get("comparison_months", [])):
+                emi = agent.master_agent.credit_agent.calculate_emi(draft["loan_amount"], rate, months)
+                cards.append(dict(amount=draft["loan_amount"], months=months, rate=rate, emi=emi,
+                                  total=round(emi * months, 2), interest=round(emi * months - draft["loan_amount"], 2)))
+        result["repayment_cards"] = cards
         revision = row["revision"] + 1
         sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)
         logger.info("chat_turn", stage=state.get("stage", "COLLECT_PAN"), campaign=state.get("campaign"),

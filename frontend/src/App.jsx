@@ -199,7 +199,7 @@ function App() {
 
       setMessages((prev) => [
         ...prev,
-        { role: "bot", text: data.reply || "Something went wrong." },
+        { role: "bot", text: data.reply || "Something went wrong.", cards: data.repayment_cards || [] },
       ]);
 
       const next = applicationView(data.state, data.state?.decision, view, data.progress);
@@ -334,6 +334,11 @@ function App() {
                     {msg.role === "user" ? "You" : "Lending assistant"}
                   </span>
                   <div>{msg.text.replace(/\*\*(.*?)\*\*/g, "$1")}</div>
+                  {msg.cards?.map(card => <section className="panel" key={card.months} aria-label="Repayment estimate" style={{padding: "16px", marginTop: "8px"}}>
+                    <strong>{card.months} months · {card.rate}% p.a.</strong>
+                    <p>Monthly EMI ₹{card.emi.toLocaleString("en-IN")}</p>
+                    <small>Total instalments ₹{card.total.toLocaleString("en-IN")} · Interest ₹{card.interest.toLocaleString("en-IN")} before fees</small>
+                  </section>)}
                 </div>
               ))}
               {!accessError && !isLoading && view.options.length > 0 && (

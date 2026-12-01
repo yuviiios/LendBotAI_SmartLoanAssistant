@@ -153,3 +153,24 @@ def test_resume_previously_hidden_name_at_old_purpose_question():
     assert row["state"]["stage"] == "DRAFT_PHONE"
     assert row["history"][-2]["content"] == "Sample Applicant"
     assert "phone" in row["history"][-1]["content"]
+
+
+def test_marriage_flow_waits_for_income_and_preserves_terms():
+    client = TestClient(app)
+    session = str(uuid4())
+    for revision, message in enumerate(["Hey", "I need 1750000 loan for marriage", "18 months", "yes", "150000"]):
+        response = client.post("/api/chat", json=dict(session_id=session, revision=revision, message=message))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if revision == 2:
+            assert body["repayment_cards"][0]["months"] == 18
+        if revision == 3:
+            assert body["state"]["stage"] == "COLLECT_INCOME"
+            assert "income" in body["reply"]
+        if revision >= 2:
+            assert body["state"]["tenure_months"] == 18
+            assert body["state"]["loan_amount"] == 1750000
+            assert body["state"]["estimated_emi"] > 0
+    saved = client.get("/api/chat/" + session).json()
+    assert len(saved["history"]) == 10
+    assert body["state"]["stage"] == "COLLECT_PAN"
