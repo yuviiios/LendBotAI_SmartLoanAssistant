@@ -50,6 +50,8 @@ def public_state(state):
         tenure = state.get("tenure_months")
         if tenure in (24, 36):
             view["quick_replies"] = ["Start application", f"Switch to {24 if tenure == 36 else 36} months"]
+        elif tenure:
+            view["quick_replies"] = ["Start application"]
         elif state.get("comparison_months"):
             view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]] + ["Start application"]
     if state.get("pan"):

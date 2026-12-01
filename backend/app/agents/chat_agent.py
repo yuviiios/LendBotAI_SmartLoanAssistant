@@ -149,7 +149,7 @@ class ChatAgent:
                 state["llm_status"] = "success"
                 if plan.action == "apply" and stage == "CONSULTATION":
                     message = "apply"
-                elif plan.action != "out_of_scope":
+                elif plan.action != "out_of_scope" and not CONFIRM.fullmatch(message.strip()):
                     message = plan.message
             except Exception as exc:
                 state["llm_status"] = "error"
