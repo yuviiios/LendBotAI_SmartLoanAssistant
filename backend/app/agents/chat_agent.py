@@ -137,6 +137,7 @@ class ChatAgent:
                     state["agents_consulted"] = list(dict.fromkeys(state.get("agents_consulted", []) + ["SANCTION"]))
 
         # The model proposes conversational interpretation; tools validate all values.
+        state["llm_status"] = "not_called"
         if self.llm_service.configured and message.strip():
             import json
             try:
@@ -145,12 +146,16 @@ class ChatAgent:
                     system_prompt="Interpret the customer turn using the saved state and recent conversation. Return JSON: message (a normalized customer request preserving every supplied detail), action (continue, apply, question, change, out_of_scope). Resolve yes only against the last assistant question. Never invent values or approve a loan. Do not change identifiers.",
                     user_message=json.dumps({"message": message, "state": {k: state.get(k) for k in ("stage", "loan_amount", "tenure_months", "monthly_income", "purpose")}, "history": history[-8:]}, default=str),
                     schema=ConversationPlan)
+                state["llm_status"] = "success"
                 if plan.action == "apply" and stage == "CONSULTATION":
                     message = "apply"
                 elif plan.action != "out_of_scope":
                     message = plan.message
             except Exception as exc:
+                state["llm_status"] = "error"
                 logger.info("llm_fallback", workflow="conversation_planner", error_type=type(exc).__name__)
+        elif message.strip():
+            state["llm_status"] = "unavailable"
         # NLP analysis
         intent, confidence = self.intent_classifier.predict(message)
         state["last_intent"] = {"intent": intent.value, "confidence": round(confidence, 3)}

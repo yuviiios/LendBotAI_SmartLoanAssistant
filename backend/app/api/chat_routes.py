@@ -109,6 +109,9 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         logger.info("chat_turn", stage=state.get("stage", "COLLECT_PAN"), campaign=state.get("campaign"),
                     elapsed_ms=round((perf_counter() - started) * 1000), revision=revision)
         return dict(result, state=public_state(result["state"]),
+                    llm={"provider": "google_gemini",
+                         "model": get_chat_agent().llm_service.model,
+                         "status": result["state"].get("llm_status", "not_called")},
                     progress=application_progress(result["state"], result.get("decision")),
                     user_message=content, revision=revision)
     except TurnConflict:
