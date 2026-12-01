@@ -239,6 +239,13 @@ class ChatAgent:
         if stage in ("DONE", "COUNTER_OFFER") and "decision" in state:
             decision = state["decision"]
             result = decision.get("result", {})
+            followup = message.lower().strip().rstrip(".!?")
+            if (result.get("reason_code") == "LOW_SCORE" and
+                    re.search(r"\b(?:what|how|next|options|do|try|help)\b", followup)):
+                return {"reply": ("This offer requires a simulated credit score of at least 700, so changing the amount "
+                                  "or uploading a salary slip won’t change this decision. You can still compare a "
+                                  "different loan plan, or start a fresh application with another eligible profile."),
+                        "state": state, "decision": decision}
 
             offer = decision.get("counter_offer") or self.master_agent.sales_agent.counter_offer(
                 result, self.master_agent.credit_agent.calculate_emi)
@@ -253,7 +260,9 @@ class ChatAgent:
                 elif intent == Intent.ASK_QUESTION and re.search(r"interest|fees?|prepay|instalment", words):
                     reply = self._answer_question(message, history)
                 elif result.get("reason_code") == "LOW_SCORE":
-                    reply = "This product requires a simulated credit score of at least 700. Changing the amount or uploading a slip won't change that requirement."
+                    reply = ("This offer requires a simulated credit score of at least 700. A smaller amount or salary "
+                             "slip won’t change the score check. I can still explain the requirement or help compare "
+                             "repayments for another plan.")
                 elif result.get("status") == "SANCTIONED":
                     reply = "Your sanction letter and confirmed repayment terms are available below."
                 else:

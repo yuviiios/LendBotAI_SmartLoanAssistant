@@ -29,6 +29,18 @@ async def test_short_purpose_answer_reaches_sales_discovery():
     assert "For a wedding budget" in result["reply"]
 
 
+@pytest.mark.asyncio
+async def test_low_score_followup_explains_options_without_repeating_rejection():
+    master = MagicMock()
+    chat = ChatAgent(master, MagicMock())
+    decision = {"stage": "CREDIT", "result": {"status": "REJECT", "reason_code": "LOW_SCORE",
+        "reason": "Credit score below 700."}}
+    state = {"stage": "DONE", "decision": decision}
+    result = await chat.handle_message("what should I do now?", state, [])
+    assert "changing the amount" in result["reply"]
+    assert result["state"]["decision"] is decision
+
+
 @pytest.fixture
 def mock_llm():
     llm = MagicMock()
