@@ -30,7 +30,7 @@ For a short presentation, spend 45 seconds on the instant path, two minutes on t
 ```mermaid
 flowchart TD
     Chat["React chat on Vercel · preset or custom profile"] --> API["FastAPI on Render"]
-    API -->|Confirmed application| Master["Master Agent · LangGraph"]
+    API -->|Confirmed application| Master["Master Agent · deterministic LangGraph orchestrator"]
     Master --> Sales["Sales · validate amount and tenure"]
     Sales -->|Valid terms| KYC["KYC · match phone and address"]
     Sales -->|Invalid terms| Stop["Return reason to chat"]
@@ -39,11 +39,14 @@ flowchart TD
     Credit -->|Score below 700| Stop
     Credit -->|Above cap or EMI exceeds salary rule| Revise["Sales · propose smaller application"]
     Revise -->|Customer reviews and confirms| Master
-    Credit -->|Salary evidence needed| Slip["Customer uploads sample payslip"]
-    Slip -->|Resume with verified salary| Credit
+    Credit -->|Salary evidence needed| Hold["Persist HOLD decision"]
+    Hold -->|Customer uploads sample payslip| Resume["Resume application service with verified salary"]
+    Resume --> Credit
     Credit -->|Approve| Sanction["Sanction agent · generate PDF"]
     Sanction --> Download["Customer downloads letter in chat"]
 ```
+
+The graph routes workers deterministically. The chat layer uses a TF-IDF intent classifier and structured entity extraction; optional LLM calls classify a narrow set of sales or product-question topics. LLM output cannot approve credit, change terms, or calculate financial values. Salary-slip handling is a persisted `HOLD` decision resumed by the upload API; this version does not use LangGraph `interrupt()` or a graph checkpointer. The Agent Trace lists completed worker steps at API boundaries.
 
 Vite builds the frontend. ReportLab generates sanction letters. SQLAlchemy stores chat history, decisions and PDFs in SQLite locally, with PostgreSQL supported for shared deployments.
 

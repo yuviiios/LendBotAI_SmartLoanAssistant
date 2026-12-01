@@ -51,9 +51,12 @@
     Loan/Tenure    via CRMService  EMI + Rules   Sanction Letter
 ```
 
-**Key Design Principle**:
-- **LLM = Conversational Interface ONLY** (no decision-making)
-- **All loan logic = Pure Python** (zero hallucination risk in financial operations)
+**Current implementation**:
+- LangGraph provides deterministic worker orchestration and conditional routes; it is not an LLM supervisor.
+- The TF-IDF classifier and entity extractor support chat intent and slot handling. Optional Gemini calls select among fixed product-question or sales-discovery topics.
+- EMI, eligibility, simulated KYC, counter-offers, and sanction generation are deterministic Python services.
+- Salary-slip review persists a `HOLD` decision and resumes through the upload API. This path does not currently use LangGraph `interrupt()` or a graph checkpointer.
+- The sidebar progress value is normalized by the backend; the Agent Trace shows completed worker steps returned at request boundaries.
 
 ---
 
