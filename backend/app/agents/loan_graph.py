@@ -1,9 +1,26 @@
 from operator import add
-from typing import Annotated, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from app.services.customer_directory import find_customer
+
+
+ApplicationStage = Literal["SALES", "KYC", "CREDIT", "SANCTION", "SALES_REVIEW"]
+LOAN_TRANSITIONS = {
+    "START": {"SALES", "CREDIT"},
+    "SALES": {"KYC", "END"},
+    "KYC": {"CREDIT", "END"},
+    "CREDIT": {"SANCTION", "SALES_REVIEW", "END"},
+    "SALES_REVIEW": {"END"},
+    "SANCTION": {"END"},
+}
+
+
+def validate_transition(source: str, target: str) -> None:
+    """Reject workflow routes not allowed by the lending lifecycle."""
+    if target not in LOAN_TRANSITIONS.get(source, set()):
+        raise ValueError(f"Invalid loan workflow transition: {source} -> {target}")
 
 
 class LoanState(TypedDict, total=False):
@@ -16,7 +33,7 @@ class LoanState(TypedDict, total=False):
     tenure_months: int
     verified_salary: float
     previous_credit: dict
-    stage: str
+    stage: ApplicationStage
     result: dict
     counter_offer: dict
     trace: Annotated[list[str], add]
@@ -57,17 +74,35 @@ def compile_workflow(master):
 
     def after_credit(s):
         if s["result"]["status"] in ("AUTO_APPROVE", "CONDITIONAL_APPROVE"):
+            validate_transition("CREDIT", "SANCTION")
             return "sanction"
         if s["result"].get("reason_code") in ("ABOVE_MAXIMUM", "EMI_TOO_HIGH"):
+            validate_transition("CREDIT", "SALES_REVIEW")
             return "revise"
+        validate_transition("CREDIT", "END")
         return END
 
     graph = StateGraph(LoanState)
     for name, worker in [("sales", sales), ("kyc", kyc), ("credit", credit), ("sanction", sanction), ("revise", revise)]:
         graph.add_node(name, worker)
-    graph.add_conditional_edges(START, lambda s: "credit" if "previous_credit" in s else "sales")
-    graph.add_conditional_edges("sales", lambda s: END if s["result"].get("status") == "REJECT" else "kyc")
-    graph.add_conditional_edges("kyc", lambda s: "credit" if s["result"]["status"] == "VERIFIED" else END)
+    def from_start(s):
+        target = "CREDIT" if "previous_credit" in s else "SALES"
+        validate_transition("START", target)
+        return target.lower()
+
+    def after_sales(s):
+        target = "END" if s["result"].get("status") == "REJECT" else "KYC"
+        validate_transition("SALES", target)
+        return END if target == "END" else target.lower()
+
+    def after_kyc(s):
+        target = "CREDIT" if s["result"]["status"] == "VERIFIED" else "END"
+        validate_transition("KYC", target)
+        return END if target == "END" else target.lower()
+
+    graph.add_conditional_edges(START, from_start)
+    graph.add_conditional_edges("sales", after_sales)
+    graph.add_conditional_edges("kyc", after_kyc)
     graph.add_conditional_edges("credit", after_credit)
     graph.add_edge("revise", END)
     graph.add_edge("sanction", END)

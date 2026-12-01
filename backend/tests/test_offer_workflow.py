@@ -7,6 +7,13 @@ from app.agents.chat_agent import ChatAgent
 from app.dependencies import get_master_agent
 from app.main import app
 from app.services.customer_directory import customers_by_pan
+from app.agents.loan_graph import validate_transition
+
+
+def test_loan_graph_rejects_illegal_stage_transition():
+    validate_transition("CREDIT", "SALES_REVIEW")
+    with pytest.raises(ValueError, match="CREDIT -> KYC"):
+        validate_transition("CREDIT", "KYC")
 
 
 def test_mock_systems_share_customer_ids():
