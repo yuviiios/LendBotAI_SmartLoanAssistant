@@ -13,6 +13,15 @@ const unavailable = "This browser can no longer open the saved chat. Select New 
 // Older transcripts retain redaction receipts. Never render those as user messages.
 const privateReceipt = /\[(?:applicant details supplied|contact detail supplied|detail hidden|phone hidden)\]/i;
 
+async function readJson(response) {
+  const fallback = "We couldn’t process that request. Please try again.";
+  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error(fallback);
+  let data;
+  try { data = await response.json(); } catch { throw new Error(fallback); }
+  if (!response.ok && response.status !== 409 && response.status !== 404) throw new Error(fallback);
+  return data;
+}
+
 function App() {
   const [apiUrl, setApiUrl] = useState(defaultApi);
   const [accessError, setAccessError] = useState("");
@@ -63,7 +72,7 @@ function App() {
       if (useProxy && savedId === sessionId && savedEndpoint !== "proxy") {
         const original = await fetch(hostedApi + "/api/chat/" + sessionId, options);
         if (original.ok) {
-          const data = await original.json();
+          const data = await readJson(original);
           if (data.revision > 0 && !controller.signal.aborted) {
             setApiUrl(hostedApi);
             sessionStorage.setItem("lendbot-endpoint", "direct");
@@ -74,7 +83,7 @@ function App() {
       }
       const response = await fetch(endpoint + "/api/chat/" + sessionId, options);
       if (!response.ok) throw new Error(response.status === 404 ? unavailable : "Could not restore this chat. Refresh to retry.");
-      const data = await response.json();
+      const data = await readJson(response);
       if (controller.signal.aborted) return;
       sessionStorage.setItem("lendbot-session", sessionId);
       sessionStorage.setItem("lendbot-endpoint", useProxy ? "proxy" : "direct");
@@ -102,7 +111,7 @@ function App() {
           "/salary-slip",
         { method: "POST", credentials: "include", body },
       );
-      const decision = await response.json();
+      const decision = await readJson(response);
       if (!response.ok)
         throw new Error(decision.detail || "Upload failed. Please try again.");
       const result = decision.result;
@@ -128,10 +137,11 @@ function App() {
       ]);
       setSanctionUrl(result.document?.download_url || null);
       setPending(null);
-    } catch (error) {
+    } catch {
+      setView(previous => ({ ...previous, options: [] }));
       setMessages((previous) => [
         ...previous,
-        { role: "bot", text: error.message },
+        { role: "bot", text: "We couldn’t process that request. Please try again." },
       ]);
     } finally {
       sending.current = false;
@@ -169,14 +179,14 @@ function App() {
         }),
       });
 
-      const data = await response.json();
+      const data = await readJson(response);
       if (response.status === 404) {
         setAccessError(unavailable);
         return;
       }
       if (response.status === 409) {
         const latest = await fetch(apiUrl + "/api/chat/" + sessionId, { credentials: "include" });
-        if (latest.ok) restore(await latest.json());
+        if (latest.ok) restore(await readJson(latest));
       }
       if (!response.ok)
         throw new Error(
@@ -202,8 +212,9 @@ function App() {
       if (data.sanction_letter_url) {
         setSanctionUrl(data.sanction_letter_url);
       }
-    } catch (error) {
-      setMessages((prev) => [...prev, { role: "bot", text: error.message }]);
+    } catch {
+      setView(previous => ({ ...previous, options: [] }));
+      setMessages((prev) => [...prev, { role: "bot", text: "We couldn’t process that request. Please try again." }]);
     } finally {
       sending.current = false;
       setIsLoading(false);

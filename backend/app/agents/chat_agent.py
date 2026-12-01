@@ -16,7 +16,7 @@ ChatStage = Literal[
     "CONSULTATION", "COLLECT_PAN", "COLLECT_INCOME", "COLLECT_LOAN", "COLLECT_TENURE",
     "COLLECT_NAME", "COLLECT_PURPOSE", "DRAFT_NAME", "DRAFT_PURPOSE", "DRAFT_PHONE", "DRAFT_ADDRESS", "COLLECT_PHONE",
     "COLLECT_ADDRESS", "PROCESSING", "HUMAN_REVIEW", "AWAITING_SALARY_SLIP",
-    "COUNTER_OFFER", "REJECTED_LOW_SCORE", "DONE", "CANCELLED",
+    "COUNTER_OFFER", "REJECTED_LOW_SCORE", "DONE", "CANCELLED", "CRM_CONFIRM",
 ]
 CHAT_STAGES = set(ChatStage.__args__)
 
@@ -215,8 +215,11 @@ class ChatAgent:
             extracted = self.entity_extractor.extract(message)
             has_financial_detail = any((extracted.pan, extracted.amount, extracted.income,
                                         extracted.tenure_months, extracted.phone))
-            purpose_reply = stage == "CONSULTATION" and state.get("discovery_asked") and bool(words)
-            if intent == Intent.OUT_OF_SCOPE and not has_financial_detail and not purpose_reply:
+            purpose_reply = stage == "CONSULTATION" and state.get("discovery_asked") and bool(message.strip())
+            lending_request = bool(re.search(r"\b(?:loan|borrow|emi|repay|college|education|tuition)\b", message, re.I))
+            pending_detail = stage in {step for step, _ in PROMPTS.values()} or bool(state.get("editing"))
+            control = message.strip().lower() in ("apply", "sup", "resume", "first one", "second one", "sample customers")
+            if intent == Intent.OUT_OF_SCOPE and not any((has_financial_detail, purpose_reply, lending_request, pending_detail, control)):
                 return {"reply": ("I can help with personal-loan options, repayment estimates, eligibility, "
                                   "and your application. What would you like to explore?"), "state": state}
             return await self._draft(message, state, intent, history)
@@ -450,7 +453,7 @@ class ChatAgent:
                 if focus != "general":
                     state["sales_focus"] = focus
                     state["purpose"] = focus
-                state.pop("discovery_asked", None)
+                state["discovery_completed"] = True
         question = "?" in words or "compare" in words or words.startswith(("what if", "compare", "can i afford"))
         budget = re.search(r"(?:emi|monthly payment|monthly instalment)\s*(?:under|below|of|around|up to)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\b", words)
         detail_slot = next((k for k, (step, _) in PROMPTS.items() if step == stage), None)
@@ -604,15 +607,16 @@ class ChatAgent:
                 return respond("How much would you like to borrow? I can compare monthly repayments.")
             months = state.get("tenure_months")
             choices = [months] if months else [24, 36]
-            state["comparison_months"] = list(dict.fromkeys([24, 36, *choices]))
+            state.pop("comparison_months", None)
             if months:
                 self._update_estimate(state)
                 if "tenure_months" in updates:
                     return respond(f"I’ve selected {months} months at ₹{state['estimated_emi']:,.2f} per month. "
                                    "Shall I check which offer you qualify for?")
-            if not state.get("purpose") and not state.get("discovery_asked") and not months and not state.get("monthly_income"):
+            if not state.get("purpose") and not state.get("discovery_asked") and not state.get("discovery_completed") and not months and not state.get("monthly_income"):
                 state["discovery_asked"] = True
                 return respond("What are you planning to use the loan for? I can tailor the comparison, or you can say ‘compare repayments’.")
+            state["comparison_months"] = choices
             pitch = self.master_agent.sales_agent.comparison_intro(state.get("purpose") or state.get("sales_focus"))
             return respond(pitch + "\n".join(self._quote(amount, n, state.get("monthly_income")) for n in choices) +
                            "\n" + self._fees(amount) + " Choose a tenure, or say ‘apply’ to start your application.")

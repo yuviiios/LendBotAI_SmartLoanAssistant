@@ -52,6 +52,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             raise HTTPException(403, "Developer scenarios are disabled for this request.")
     started = perf_counter()
     sessions = get_session_store()
+    owner = None
     try:
         row, owner = sessions.begin(req.session_id, req.revision)
         resume_chat(row)
@@ -102,6 +103,17 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
                     user_message=content, revision=revision)
     except TurnConflict:
         raise HTTPException(409, "Another turn updated this chat. Refresh to see the latest reply.")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.logger.exception("Chat turn failed")
+        raise HTTPException(500, "We couldn’t process that message. Please try again.")
+    finally:
+        if owner:
+            try:
+                sessions.finish(req.session_id, owner)
+            except Exception:
+                pass
 
 
 @router.get("/chat/history/{session_id}")
