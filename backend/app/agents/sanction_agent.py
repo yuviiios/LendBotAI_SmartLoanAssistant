@@ -31,25 +31,52 @@ class SanctionAgent:
         out = BytesIO()
         pdf = Canvas(out, pagesize=A4, invariant=True)
         pdf.setTitle("Personal loan sanction letter")
+
+        # Header
         pdf.setFillColor(HexColor("#134C43"))
         pdf.setFont("Helvetica-Bold", 22)
-        pdf.drawString(48, 765, "Personal loan sanction letter")
+        pdf.drawString(48, 765, "Personal Loan Sanction Letter")
+
+        # Reference and date
         pdf.setFillColor(HexColor("#263633"))
         pdf.setFont("Helvetica", 11)
-        pdf.drawString(48, 728, f"Reference  {approval['sanction_id']}")
-        pdf.drawString(48, 706, f"Issued  {approval['sanction_date'][:10]}")
-        pdf.drawString(48, 659, "Demo applicant")
-        pdf.drawString(48, 635, "Demo only. This simulated approval has no lending value.")
+        reference_id = approval.get("sanction_id", "N/A")
+        pdf.drawString(48, 728, f"Reference ID:  {reference_id}")
+        pdf.drawString(48, 706, f"Issued:  {approval['sanction_date'][:10]}")
+
+        # Customer name
+        customer_name = approval.get("customer_name", "Demo applicant")
+        pdf.setFont("Helvetica-Bold", 13)
+        pdf.drawString(48, 670, f"Dear {customer_name},")
+        pdf.setFont("Helvetica", 11)
+        pdf.drawString(48, 650, "We are pleased to inform you that your personal loan application has been approved.")
+        pdf.drawString(48, 632, "Demo only. This simulated approval has no lending value.")
+
+        # Loan terms table
         terms = approval["terms"]
+        loan_amount = terms["loan_amount"]
+        processing_fee_min = loan_amount * 0.01
+        processing_fee_max = loan_amount * 0.02
+
         for y, label, value in [
-            (575, "Approved principal", f"INR {terms['loan_amount']:,.2f}"),
-            (535, "Annual interest rate", f"{terms['interest_rate']}%"),
-            (495, "Repayment period", f"{terms['tenure_months']} months"),
-            (455, "Monthly instalment", f"INR {approval['approved_emi']:,.2f}"),
+            (580, "Approved Principal", f"INR {loan_amount:,.2f}"),
+            (545, "Annual Interest Rate", f"{terms['interest_rate']}%"),
+            (510, "Repayment Period", f"{terms['tenure_months']} months"),
+            (475, "Monthly Instalment (EMI)", f"INR {approval['approved_emi']:,.2f}"),
+            (440, "Processing Fee", f"1-2% (INR {processing_fee_min:,.2f} – INR {processing_fee_max:,.2f})"),
+            (405, "Reference ID", reference_id),
         ]:
+            pdf.setFont("Helvetica-Bold", 10)
             pdf.drawString(48, y, label)
+            pdf.setFont("Helvetica", 10)
             pdf.drawRightString(540, y, value)
-            pdf.line(48, y-12, 540, y-12)
-        pdf.drawString(48, 85, "LendBot AI | Synthetic demonstration letter")
+            pdf.setStrokeColor(HexColor("#D0D0D0"))
+            pdf.line(48, y - 14, 540, y - 14)
+
+        # Footer
+        pdf.setFont("Helvetica", 9)
+        pdf.setFillColor(HexColor("#666666"))
+        pdf.drawString(48, 100, "Terms and conditions apply. This is a simulated sanction letter for demonstration purposes only.")
+        pdf.drawString(48, 85, "LendBot AI | Synthetic demonstration letter | Techathon 6.0")
         pdf.save()
         return out.getvalue()

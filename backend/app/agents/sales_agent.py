@@ -97,3 +97,17 @@ class SalesAgent:
 
     def process_request(self, loan_amount: float, tenure_months: int, monthly_income: float):
         return self.build_loan_request(loan_amount, tenure_months, monthly_income)
+
+    def pitch_terms(self, loan_amount: float, tenure_months: int, purpose: str | None = None) -> str:
+        """Generate a conversational pitch for the given loan terms."""
+        product = self.match_product(loan_amount, tenure_months)
+        if product is None:
+            return "I'm sorry, we don't have a product that fits those parameters."
+        rules = self.supported_products[product]
+        purpose_text = f" for {purpose}" if purpose else ""
+        return (
+            f"Great news! We can help with your ₹{loan_amount:,.0f} loan{purpose_text}. "
+            f"At {rules['interest_rate']}% p.a. over {tenure_months} months, "
+            f"with a processing fee of {rules['processing_fee']}. "
+            f"Prepayment is {rules['prepayment'].lower()}."
+        )

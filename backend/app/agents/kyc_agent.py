@@ -53,3 +53,19 @@ class KycAgent:
 
         logger.info("KYC verified")
         return {"status": "VERIFIED", "documents": documents}
+
+    def lookup_customer(self, identifier: str) -> Dict[str, Any]:
+        """CRM-first lookup: find customer by phone or PAN and return profile for confirmation."""
+        profile = self.crm_service.lookup_by_identifier(identifier)
+        if profile is None:
+            logger.info("CRM lookup failed", identifier=identifier[:4] + "***")
+            return {"status": "NOT_FOUND", "reason": "No matching customer found in our records."}
+        logger.info("CRM lookup success", customer_id=profile["customer_id"])
+        return {
+            "status": "FOUND",
+            "name": profile["name"],
+            "address": profile["address"],
+            "phone": profile["phone"],
+            "pan": profile["pan"],
+            "pre_approved_limit": profile["pre_approved_limit"],
+        }
