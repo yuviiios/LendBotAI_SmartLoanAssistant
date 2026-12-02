@@ -91,6 +91,7 @@ class MasterAgent:
             state = await self.workflow.ainvoke(dict(row["inputs"], application_id=row["id"], **evidence))
         decision = {"stage": state["stage"], "result": state["result"], "application_id": row["id"]}
         decision["trace"] = state["trace"]
+        decision["checks"] = [*(row["decision"] or {}).get("checks", []), *state.get("checks", [])]
         if state.get("counter_offer"):
             decision["counter_offer"] = state["counter_offer"]
         if state["result"].get("status") == "HOLD":

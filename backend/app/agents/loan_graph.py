@@ -37,6 +37,7 @@ class LoanState(TypedDict, total=False):
     result: dict
     counter_offer: dict
     trace: Annotated[list[str], add]
+    checks: Annotated[list[dict], add]
 
 
 def compile_workflow(master):
@@ -60,7 +61,13 @@ def compile_workflow(master):
                 verified_monthly_salary=s["verified_salary"])
         else:
             decision = await master.consult_credit(s["pan"], s["loan_amount"], s["tenure_months"])
-        return {"trace": ["CREDIT"], "stage": "CREDIT", "result": decision}
+        check = {key: decision[key] for key in (
+            "status", "reason", "score", "emi", "loan_amount", "tenure",
+            "annual_rate", "preapproved_limit") if key in decision}
+        if "verified_salary" in s:
+            check["salary_ceiling"] = s["verified_salary"] / 2
+        return {"trace": ["CREDIT"], "stage": "CREDIT", "result": decision,
+                "checks": [check]}
 
     def sanction(s):
         customer = find_customer(s["pan"])

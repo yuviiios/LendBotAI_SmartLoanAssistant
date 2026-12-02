@@ -73,9 +73,25 @@ export default function ApplicationPanel({ view }) {
           })}
         </ol>
       </section>
-      {(view.trace.length > 0 || view.previousTrace.length > 0) && (
+      {(
         <details className="panel agent-trace">
           <summary>Agent trace</summary>
+          <p role="status">{view.agent}</p>
+          {view.checks.map((check, index) => (
+            <section key={index} aria-label="Underwriting calculation">
+              <p>{check.reason}</p>
+              {check.score != null && <p>Credit score {check.score} / 900. Required minimum 700.</p>}
+              {check.preapproved_limit != null && <p>Requested {currency(check.loan_amount)}.
+                Pre-approved limit {currency(check.preapproved_limit)}.
+                Maximum with salary verification {currency(check.preapproved_limit * 2)}.</p>}
+              {check.emi != null && <p>EMI {currency(check.emi)} for {check.tenure} months at {check.annual_rate}% annually.
+                Monthly rate = annual rate / 1200.
+                EMI = principal * monthly rate / (1 - (1 + monthly rate) raised to -months).
+                At zero interest, EMI = principal / months.</p>}
+              {check.salary_ceiling != null && <p>50% of verified monthly salary = {currency(check.salary_ceiling)}.
+                EMI must be at or below this amount.</p>}
+            </section>
+          ))}
           <ol>{[...view.previousTrace, ...view.trace].map((step, i) => <li key={i}>{workerLabels[step] || step}</li>)}</ol>
         </details>
       )}

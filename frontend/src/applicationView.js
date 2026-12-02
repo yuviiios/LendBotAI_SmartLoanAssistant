@@ -17,6 +17,15 @@ export function applicationView(state = {}, decision = {}, previous = {}, progre
           : backendStage ? 0 : previous.stage || 0);
   return {
     stage,
+    agent: approved ? "Sanction agent — completed" : closed ? "Application closed"
+      : result.status === "HOLD" ? "Underwriting agent — awaiting salary slip"
+      : state.stage === "COUNTER_OFFER" ? "Sales agent — reviewing revised terms"
+      : declined ? "Underwriting outcome available"
+      : ["COLLECT_PHONE", "COLLECT_ADDRESS", "KYC"].includes(backendStage)
+        ? "Verification agent — awaiting registered details"
+        : "Sales agent — discussing your loan",
+    checks: decision?.checks || [],
+
     options: state.quick_replies || [],
     previousTrace: state.previous_trace || (!state.stage ? previous.previousTrace : []) || [],
     trace: decision?.trace || [],
