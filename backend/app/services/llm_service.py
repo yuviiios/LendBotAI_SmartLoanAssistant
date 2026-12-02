@@ -139,4 +139,5 @@ class LLMService:
             return reply + "\n\n" + (instruction or fallback_reply), "success"
         except Exception as exc:
             logger.info("llm_fallback", workflow="natural_reply", error_type=type(exc).__name__)
-            return fallback_reply, "fallback_error_" + type(exc).__name__
+            code = getattr(exc, "code", None)
+            return fallback_reply, "fallback_error_" + type(exc).__name__ + (f"_{code}" if isinstance(code, int) else "")
