@@ -26,7 +26,7 @@ def redact(text, state, *, show_name=False, show_pan=False):
 def safe_history(history, state):
     result = []
     for message in history:
-        content = message["content"]
+        content = indian_currency_text(message["content"])
         if message["role"] == "assistant":
             content = SAVED_PROMPTS.get(content, content)
             content = content.replace("These are demo estimates. Say apply to use these terms.",
@@ -75,3 +75,16 @@ def application_progress(state, decision=None):
     if stage in ("KYC", "COLLECT_PHONE", "COLLECT_ADDRESS", "PROCESSING"):
         return {"stage": 1, "status": "In progress"}
     return {"stage": 0, "status": "In progress"}
+
+
+def indian_currency_text(text):
+    def convert(match):
+        whole, dot, fraction = match[1].replace(",", "").partition(".")
+        tail = whole[-3:]
+        head = whole[:-3]
+        groups = []
+        while head:
+            groups.insert(0, head[-2:])
+            head = head[:-2]
+        return "₹" + ",".join([*groups, tail]) + (dot + fraction if dot else "")
+    return re.sub(r"₹([0-9][0-9,]*(?:\.[0-9]+)?)", convert, text)

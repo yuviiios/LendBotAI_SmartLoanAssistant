@@ -1,6 +1,6 @@
 from app.nlp.applicant_slots import LABEL
 from app.services.access import principal
-from app.services.privacy import redact, safe_history, public_state, application_progress
+from app.services.privacy import indian_currency_text, redact, safe_history, public_state, application_progress
 from time import perf_counter
 import asyncio
 import re
@@ -80,6 +80,13 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         except Exception:
             sessions.finish(req.session_id, owner)
             raise
+        decision = result.get("decision") or result["state"].get("decision") or {}
+        if "KYC" in decision.get("trace", []) and decision.get("stage") in ("CREDIT", "SANCTION"):
+            checks = decision.get("checks") or []
+            score = checks[-1].get("score") if checks else decision.get("result", {}).get("score")
+            if score is not None and req.message.strip().lower() in ("yes", "confirm application", "confirm", "proceed"):
+                result["reply"] = f"KYC verified against CRM. Credit bureau check complete — score {score}/900.\n\n" + result["reply"]
+        result["reply"] = indian_currency_text(result["reply"])
         result["state"]["owner_digest"] = row["state"].get("owner_digest") or principal.get()
         draft = result["state"]
         if content == "[applicant details supplied]":

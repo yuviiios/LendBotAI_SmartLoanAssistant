@@ -311,7 +311,7 @@ class ChatAgent:
             if decision.get("stage") == "SANCTION" and result.get("status") == "SANCTIONED":
                 terms = result["terms"]
                 reply = (
-                    f"Your application was approved in this simulation.\n\n"
+                    f"Your application is approved. Your sanction letter is ready.\n\n"
                     f"Loan Amount: ₹{terms['loan_amount']:,}\n"
                     f"Tenure: {terms['tenure_months']} months\n"
                     f"Interest Rate: {terms['interest_rate']}%\n"
@@ -447,6 +447,9 @@ class ChatAgent:
         return {"reply": (
             f"Application Summary — Please Review\nPAN: {pan[:2]}*******{pan[-1]}\n"
             f"Monthly income: ₹{state['monthly_income']:,.0f}\nLoan amount: ₹{amount:,.0f}\n"
+            + (f"Name: {state['name']}\n" if state.get("name") else "")
+            + (f"Phone ending: {state['phone'][-4:]}\n" if state.get("phone") else "")
+            + (f"Address: {state['address']}\n" if state.get("address") else "")
             + (f"Purpose: {state['purpose']}\n" if state.get("purpose") else "")
             + self._quote(amount, months, state["monthly_income"]) + "\n" + self._fees(amount)
             + "\nConfirm these terms with ‘yes’, or say what you would like to change."), "state": state}
@@ -537,7 +540,12 @@ class ChatAgent:
             amount = updates.get("loan_amount", state.get("loan_amount") or state.get("consultation", {}).get("loan_amount"))
             income = updates.get("monthly_income", state.get("monthly_income") or state.get("consultation", {}).get("monthly_income"))
             if amount and (comparison_tenures or re.search(r"afford|repay|compare|what if|emi", words)):
-                choices = comparison_tenures or ([e.tenure_months] if e.tenure_months is not None else [24, 36])
+                choices = comparison_tenures or ([e.tenure_months] if e.tenure_months is not None else
+                    list(dict.fromkeys([state.get("tenure_months") or 24, 36])))
+                if not comparison_tenures and e.tenure_months is None and income:
+                    rate = self.master_agent.sales_agent.supported_products["personal_loan"]["interest_rate"]
+                    if self.master_agent.credit_agent.calculate_emi(amount, rate, choices[0]) > income / 2:
+                        choices = list(dict.fromkeys([*choices, 48, 60]))
                 for n in choices:
                     check = self.master_agent.validate_loan_params(amount, n)
                     if check["status"] == "INVALID":
@@ -644,6 +652,9 @@ class ChatAgent:
         if stage == "CONSULTATION" and not (applying or state.get("journey") == "preset"):
             amount = state.get("loan_amount")
             if not amount:
+                focus = self.master_agent.sales_agent.discovery_focus(state.get("purpose", ""), self.llm_service)
+                if focus == "wedding":
+                    return respond("Congratulations on the upcoming wedding! How much would you like to borrow? We can find a comfortable monthly repayment together.")
                 return respond("How much would you like to borrow? I can compare monthly repayments.")
             months = state.get("tenure_months")
             choices = [months] if months else [24, 36]

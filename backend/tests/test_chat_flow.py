@@ -298,3 +298,24 @@ async def test_polite_cancellation_ends_draft(chat_agent):
     state = {"stage": "CONSULTATION", "loan_amount": 100000}
     result = await chat_agent.handle_message("Please cancel my application.", state, [])
     assert result["state"] == {"stage": "CANCELLED"}
+
+@pytest.mark.parametrize("name", ["Mr. Raj Manohar Sashtri", "My name is Mr. Raj Manohar Sashtri", "Dr. Raj Manohar Sashtri"])
+def test_honorific_name_input(name):
+    from app.nlp.applicant_slots import applicant_slots
+    details, _ = applicant_slots(name, "name")
+    assert details["name"] == "Raj Manohar Sashtri"
+
+
+def test_indian_currency_in_chat():
+    from app.services.privacy import indian_currency_text
+    assert indian_currency_text("₹1,786,079.28 and ₹1,550,000") == "₹17,86,079.28 and ₹15,50,000"
+
+
+@pytest.mark.asyncio
+async def test_compare_keeps_custom_tenure_and_offers_longer_terms(chat_agent):
+    state = {"stage": "HUMAN_REVIEW", "pan": "ABCDE1234F", "monthly_income": 88950,
+             "loan_amount": 1550000, "tenure_months": 38}
+    result = await chat_agent.handle_message("Compare options", state, [])
+    for term in (38, 48, 60):
+        assert f"{term} months at" in result["reply"]
+    assert state["tenure_months"] == 38

@@ -53,8 +53,10 @@ def applicant_slots(message: str, pending: str | None) -> tuple[ApplicantSlots, 
             r"\b(?:salary|income|pan|amount|tenure|months?|years?|loan|lakh)\b|[A-Z]{5}\d{4}[A-Z]", terms, re.I):
         values[pending] = terms.strip()
         terms = ""
+    if "name" in values:
+        values["name"] = re.sub(r"^(?:(?:mr|mrs|ms|miss|dr)\.?\s+)+", "", values["name"], flags=re.I).strip()
     if "name" in values and not re.fullmatch(r"[^\W\d_][^\W\d_ '’-]*(?:[ '’-][^\W\d_]+)*", values["name"]):
-        raise ValueError(PROMPTS["name"][1])
+        raise ValueError("Please enter your full name using letters, spaces, apostrophes or hyphens. Titles such as Mr. and Dr. are optional.")
     if "phone" in values:
         values["phone"] = re.sub(r"[\s()-]", "", values["phone"]).removeprefix("+91")
         if not re.fullmatch(r"[0-9]{10}", values["phone"]):

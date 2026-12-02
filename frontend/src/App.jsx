@@ -125,7 +125,7 @@ function App() {
           role: "bot",
           text:
             result.status === "SANCTIONED"
-              ? "Salary verified. This simulation approved ₹" +
+              ? "Salary verified. Your loan is approved for ₹" +
                 result.terms.loan_amount.toLocaleString("en-IN") +
                 " over " +
                 result.terms.tenure_months +
@@ -333,7 +333,7 @@ function App() {
                   <span className="sender">
                     {msg.role === "user" ? "You" : "Lending assistant"}
                   </span>
-                  <div>{msg.text.replace(/\*\*(.*?)\*\*/g, "$1")}</div>
+                  <div>{(msg.cards?.length ? msg.text.replace(/total instalments ₹[\d,.]+, including ₹[\d,.]+ interest before fees\./g, "See the repayment breakdown below.") : msg.text).replace(/\*\*(.*?)\*\*/g, "$1")}</div>
                   {msg.cards?.map(card => <section className="panel" key={card.months} aria-label="Repayment estimate" style={{padding: "16px", marginTop: "8px"}}>
                     <strong>{card.months} months · {card.rate}% p.a.</strong>
                     <p>Monthly EMI ₹{card.emi.toLocaleString("en-IN")}</p>
