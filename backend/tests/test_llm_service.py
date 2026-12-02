@@ -168,3 +168,23 @@ def test_complete_bundled_question_is_the_whole_reply():
     from app.services.llm_service import validate_natural_reply
     reply = "Let's see what fits your wedding budget. Could you share your monthly income and PAN?"
     assert validate_natural_reply(reply, {"next_required_fields": ["monthly_income", "pan"]}) == reply
+
+
+def test_selected_tenure_reply_uses_verified_placeholders_instead_of_template_numbers():
+    from app.services.llm_service import validate_natural_reply
+    from app.services.reply_facts import reply_facts
+
+    state = {"stage": "CONSULTATION", "purpose": "college", "loan_amount": 1_500_000,
+             "tenure_months": 36}
+    cards = [{"amount": 1_500_000, "months": 36, "rate": 14, "emi": 51266.44,
+              "total": 1845591.84, "interest": 345591.84}]
+    facts = reply_facts(state, {}, cards, [],
+                        "I’ve selected 36 months at ₹51,266.44 per month. Shall I check which offer you qualify for?")
+
+    assert facts["claims"]["TENURE"] == "36 months"
+    assert facts["claims"]["EMI"] == "₹51,266.44 per month"
+    assert set(facts["required_claims"]) == {"TENURE", "EMI"}
+    assert validate_natural_reply(
+        "That keeps your college costs predictable at [[EMI]] over [[TENURE]]. [[ACTION]]",
+        {**facts, "next_required_action": "Shall I check which offer you qualify for?"},
+    ) == "That keeps your college costs predictable at ₹51,266.44 per month over 36 months. Shall I check which offer you qualify for?"

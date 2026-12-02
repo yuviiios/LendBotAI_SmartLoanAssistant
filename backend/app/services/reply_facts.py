@@ -47,6 +47,12 @@ def reply_facts(state, decision, cards, fields, reply):
         required = ["OUTCOME"]
     elif stage in ("COLLECT_PHONE", "COLLECT_ADDRESS", "CRM_CONFIRM"):
         agent = "Verification"
+    elif stage == "CONSULTATION" and state.get("tenure_months") and cards:
+        selected = next((card for card in cards if card["months"] == state["tenure_months"]), None)
+        if selected:
+            claims["TENURE"] = f"{selected['months']} months"
+            claims["EMI"] = f"{rupees(selected['emi'])} per month"
+            required = ["TENURE", "EMI"]
     if not fields and not action and stage not in ("DONE", "CANCELLED"):
         question = re.search(r"([^.!?\n]*\?)\s*$", reply)
         if question:
