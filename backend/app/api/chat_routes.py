@@ -111,6 +111,19 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
                 cards.append(dict(amount=draft["loan_amount"], months=months, rate=rate, emi=emi,
                                   total=round(emi * months, 2), interest=round(emi * months - draft["loan_amount"], 2)))
         result["repayment_cards"] = cards
+        facts = {key: draft.get(key) for key in (
+            "stage", "purpose", "loan_amount", "tenure_months", "estimated_emi", "annual_rate")}
+        facts["worker_result"] = {key: decision.get("result", {}).get(key) for key in (
+            "status", "reason_code", "score", "emi", "preapproved_limit")}
+        facts["completed_workers"] = decision.get("trace", [])
+        facts["repayment_cards"] = cards
+        # Redact identity before sending conversation context to the provider.
+        result["reply"], draft["llm_status"] = get_chat_agent().llm_service.generate_natural_reply(
+            user_message=redact(req.message, draft),
+            recent_history=safe_history(history[:-1], draft)[-6:],
+            verified_facts=facts,
+            fallback_reply=redact(result["reply"], draft))
+        history[-1]["content"] = result["reply"]
         revision = row["revision"] + 1
         sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)
         logger.info("chat_turn", stage=state.get("stage", "COLLECT_PAN"), campaign=state.get("campaign"),

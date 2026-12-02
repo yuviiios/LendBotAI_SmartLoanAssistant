@@ -142,31 +142,9 @@ class ChatAgent:
                 if record["decision"]["stage"] == "SANCTION":
                     state["agents_consulted"] = list(dict.fromkeys(state.get("agents_consulted", []) + ["SANCTION"]))
 
-        # The model proposes conversational interpretation; tools validate all values.
+        # Customer actions are interpreted from their original words.
         state["llm_status"] = "not_called"
-        # Only consult the planner for exploratory questions. The original words
-        # remain authoritative for terms, identity, consent and cancellation.
-        configured = getattr(self.llm_service, 'configured', False)
-        planned_question = False
-        if configured and stage == "CONSULTATION" and "?" in message:
-            import json
-            try:
-                plan = self.llm_service.chat_json(
-                    workflow="conversation_planner",
-                    system_prompt="Classify this personal-loan conversation turn. Return JSON with the original message and action (continue, apply, question, change, out_of_scope).",
-                    user_message=json.dumps({"message": message, "history": history[-8:]}, default=str),
-                    schema=ConversationPlan)
-                state["llm_status"] = "success"
-                planned_question = plan.action == "question"
-            except Exception as exc:
-                state["llm_status"] = "error"
-                logger.info("llm_fallback", workflow="conversation_planner", error_type=type(exc).__name__)
-        elif message.strip() and not configured:
-            state["llm_status"] = "unavailable"
-        # NLP analysis
         intent, confidence = self.intent_classifier.predict(message)
-        if planned_question and intent == Intent.OUT_OF_SCOPE:
-            intent = Intent.ASK_QUESTION
         state["last_intent"] = {"intent": intent.value, "confidence": round(confidence, 3)}
 
         logger.info(

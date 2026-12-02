@@ -77,3 +77,34 @@ def test_live_gemini_structured_output():
     )
 
     assert result.intent
+
+@pytest.mark.parametrize("output, expected", [
+    ('{"reply":"Congratulations on the upcoming wedding!"}', "success"),
+    ('{"reply":"You are approved for 500000."}', "fallback_validation"),
+    ('{"reply":""}', "fallback_validation"),
+    ('invalid json', "fallback_error"),
+])
+def test_natural_reply_preserves_required_prompt(output, expected):
+    service = LLMService(api_key="test-key")
+    class Models:
+        def generate_content(self, **kwargs):
+            return SimpleNamespace(text=output, usage_metadata=None)
+    service.client = SimpleNamespace(models=Models())
+    fallback = "How much would you like to borrow?"
+    reply, status = service.generate_natural_reply(
+        user_message="need loan for marriage", recent_history=[],
+        verified_facts={"stage": "CONSULTATION"}, fallback_reply=fallback)
+    assert status == expected
+    assert reply.endswith(fallback)
+    assert "500000" not in reply
+
+
+def test_natural_reply_provider_failure_uses_fallback():
+    service = LLMService(api_key="test-key")
+    class Models:
+        def generate_content(self, **kwargs):
+            raise TimeoutError()
+    service.client = SimpleNamespace(models=Models())
+    assert service.generate_natural_reply(user_message="confirm", recent_history=[],
+        verified_facts={"stage": "HUMAN_REVIEW"}, fallback_reply="Confirm these terms.") == (
+            "Confirm these terms.", "fallback_error")
