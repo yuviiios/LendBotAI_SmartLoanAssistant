@@ -82,7 +82,7 @@ def test_live_gemini_structured_output():
     ('{"reply":"Congratulations on the upcoming wedding!"}', "success"),
     ('{"reply":"You are approved for 500000."}', "fallback_validation"),
     ('{"reply":""}', "fallback_validation"),
-    ('invalid json', "fallback_error"),
+    ('invalid json', "fallback_error_ValidationError"),
 ])
 def test_natural_reply_preserves_required_prompt(output, expected):
     service = LLMService(api_key="test-key")
@@ -107,4 +107,4 @@ def test_natural_reply_provider_failure_uses_fallback():
     service.client = SimpleNamespace(models=Models())
     assert service.generate_natural_reply(user_message="confirm", recent_history=[],
         verified_facts={"stage": "HUMAN_REVIEW"}, fallback_reply="Confirm these terms.") == (
-            "Confirm these terms.", "fallback_error")
+            "Confirm these terms.", "fallback_error_TimeoutError")
