@@ -121,6 +121,39 @@ def test_provider_error_diagnostic_redacts_customer_text_and_credentials():
     assert "AIza" not in safe
     assert len(safe) <= 300
 
+
+def test_natural_reply_retries_overloaded_primary_with_fallback_model(monkeypatch):
+    from google.genai import errors
+
+    monkeypatch.setenv("GEMINI_FALLBACK_MODEL", "gemini-backup")
+    service = LLMService(api_key="test-key", model="gemini-primary")
+
+    class Models:
+        def __init__(self):
+            self.models = []
+
+        def generate_content(self, *, model, **kwargs):
+            self.models.append(model)
+            if model == "gemini-primary":
+                raise errors.ServerError(503, {"error": {"message": "high demand"}})
+            return SimpleNamespace(
+                text='{"reply":"I’m glad you reached out. [[ACTION]]"}',
+                usage_metadata=None,
+            )
+
+    models = Models()
+    service.client = SimpleNamespace(models=models)
+    fallback = "How much would you like to borrow?"
+    reply, status = service.generate_natural_reply(
+        user_message="hello", recent_history=[],
+        verified_facts={"stage": "CONSULTATION", "next_required_action": fallback},
+        fallback_reply=fallback,
+    )
+
+    assert models.models == ["gemini-primary", "gemini-backup"]
+    assert reply == f"I’m glad you reached out. {fallback}"
+    assert status == "success"
+
 @pytest.mark.parametrize("reply", [
     "Thanks for sharing. What is your PAN?",
     "Your application has been approved. Could you share your income and PAN?",
