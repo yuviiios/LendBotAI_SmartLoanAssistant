@@ -60,7 +60,7 @@ class LLMService:
         self.client = genai.Client(
             api_key=api_key,
             vertexai=False,
-            http_options=types.HttpOptions(timeout=8000),
+            http_options=types.HttpOptions(timeout=15000),
         ) if api_key else None
 
     @property

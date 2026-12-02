@@ -77,7 +77,7 @@ test("a first-time applicant compares, edits and completes everything in chat", 
   await expect(page.getByRole("log")).toContainText("Sample Applicant");
   await say(page, "phone is 0000000012, address is 12 Sample Road", "Application Summary");
   await say(page, "change tenure to 36 months", "36 months at");
-  await say(page, "yes", "approved in this simulation");
+  await say(page, "yes", "application is approved");
   await page.reload();
   await expect(page.getByRole("link", {name: "Download Letter"})).toBeVisible();
   await expect(page.locator("#application-progress li.complete")).toHaveCount(4);
@@ -133,7 +133,7 @@ test("an over-limit request returns to sales and reaches a verified PDF", async 
   await say(page, "1.3 L", "PAN");
   await say(page, "ABCDE1234F", "Application Summary");
   await say(page, "confirm application", "Pune");
-  await say(page, "yes", "400,000");
+  await say(page, "yes", "4,00,000");
   await say(page, "okay", "Take your time");
   await say(page, "how to make it approved?", "verified salary");
   await page.reload();
