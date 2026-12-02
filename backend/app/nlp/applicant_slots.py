@@ -48,6 +48,19 @@ def applicant_slots(message: str, pending: str | None) -> tuple[ApplicantSlots, 
     if "purpose" not in values and (match := PURPOSE.search(terms)) and re.search(r"(?:\b(?:loan|borrow|need)\b|\d\s*(?:lakhs?|lacs?|k|l)\b)", terms, re.I):
         values["purpose"] = match[1].strip()
         terms = terms[:match.start()] + terms[match.end():]
+    # A customer can answer the name and phone prompt in either order.
+    if pending == "name" and "phone" not in values:
+        phone = re.search(r"(?<!\d)(?:\+91[ -]?)?([0-9]{10})(?!\d)", values.get("name", terms))
+        if phone:
+            source = values.pop("name", terms)
+            values["phone"] = phone[1]
+            name = (source[:phone.start()] + " " + source[phone.end():]).strip(" ,;-")
+            if name:
+                values["name"] = name
+            terms = ""
+    if pending == "name" and "phone" in values and "name" not in values and terms.strip(" ,;-"):
+        values["name"] = terms.strip(" ,;-")
+        terms = ""
     if pending in PROMPTS and not values and not re.search(
             r"\?|^(?:yes|no|ok|resume|change|edit|compare|what|how|why|cancel|apply|keep current terms)\b|"
             r"\b(?:salary|income|pan|amount|tenure|months?|years?|loan|lakh)\b|[A-Z]{5}\d{4}[A-Z]", terms, re.I):

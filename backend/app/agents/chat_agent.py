@@ -663,7 +663,14 @@ class ChatAgent:
                         shortest = next((n for n in range(6, 61) if self.master_agent.credit_agent.calculate_emi(amount, rate, n) <= state["target_emi"]), None)
                         prompt += (" Shortest term within your target: " + self._quote(amount, shortest)
                                    if shortest else " Even 60 months exceeds your monthly target.")
-                return respond(prompt)
+                fields = [key]
+                if key == "monthly_income" and not state.get("pan"):
+                    fields.append("pan")
+                    prompt = "What is your monthly income, and what is your PAN?"
+                if key == "name" and not state.get("phone"):
+                    fields.append("phone")
+                    prompt = "What full name and phone number should we use for your application?"
+                return dict(respond(prompt), next_required_fields=fields)
         state["stage"] = "HUMAN_REVIEW"
         if state.get("editing"):
             return respond(EDIT_PROMPT)

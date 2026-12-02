@@ -79,7 +79,7 @@ def test_live_gemini_structured_output():
     assert result.intent
 
 @pytest.mark.parametrize("output, expected", [
-    ('{"reply":"Congratulations on the upcoming wedding!"}', "success"),
+    ('{"reply":"Congratulations on the upcoming wedding! [[ACTION]]"}', "success"),
     ('{"reply":"You are approved for 500000."}', "fallback_validation"),
     ('{"reply":""}', "fallback_validation"),
     ('invalid json', "fallback_error_ValidationError"),
@@ -93,7 +93,7 @@ def test_natural_reply_preserves_required_prompt(output, expected):
     fallback = "How much would you like to borrow?"
     reply, status = service.generate_natural_reply(
         user_message="need loan for marriage", recent_history=[],
-        verified_facts={"stage": "CONSULTATION"}, fallback_reply=fallback)
+        verified_facts={"stage": "CONSULTATION", "next_required_action": fallback}, fallback_reply=fallback)
     assert status == expected
     assert reply.endswith(fallback)
     assert "500000" not in reply
@@ -108,3 +108,18 @@ def test_natural_reply_provider_failure_uses_fallback():
     assert service.generate_natural_reply(user_message="confirm", recent_history=[],
         verified_facts={"stage": "HUMAN_REVIEW"}, fallback_reply="Confirm these terms.") == (
             "Confirm these terms.", "fallback_error_TimeoutError")
+
+@pytest.mark.parametrize("reply", [
+    "Thanks for sharing. What is your PAN?",
+    "Your application has been approved. Could you share your income and PAN?",
+    "The EMI is ₹999. Could you share your income and PAN?",
+])
+def test_unverified_claim_or_missing_bundled_field_falls_back(reply):
+    from app.services.llm_service import validate_natural_reply
+    assert validate_natural_reply(reply, {"next_required_fields": ["monthly_income", "pan"]}) is None
+
+
+def test_complete_bundled_question_is_the_whole_reply():
+    from app.services.llm_service import validate_natural_reply
+    reply = "Let's see what fits your wedding budget. Could you share your monthly income and PAN?"
+    assert validate_natural_reply(reply, {"next_required_fields": ["monthly_income", "pan"]}) == reply
