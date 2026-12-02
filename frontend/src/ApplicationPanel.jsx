@@ -49,8 +49,8 @@ export default function ApplicationPanel({ view }) {
         </div>
         <ol>
           {stages.map((label, i) => {
-            const complete = i < stage,
-              current = i === stage;
+            const complete = approved || i < stage,
+              current = !complete && i === stage;
             return (
               <li
                 key={label}

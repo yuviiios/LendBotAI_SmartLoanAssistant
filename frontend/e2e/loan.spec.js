@@ -35,6 +35,8 @@ test("salary slip approval survives refresh and produces a PDF", async ({page}) 
   });
   const link = page.getByRole("link", {name: "Download Letter"});
   await expect(link).toBeVisible();
+  await expect(page.locator("#application-progress li.complete")).toHaveCount(4);
+  await expect(page.locator("#application-progress [aria-current]")).toHaveCount(0);
   const letter = await page.request.get(await link.getAttribute("href"));
   expect(letter.headers()["content-type"]).toBe("application/pdf");
   expect((await letter.body()).subarray(0, 5).toString()).toBe("%PDF-");
@@ -44,12 +46,15 @@ test("salary slip approval survives refresh and produces a PDF", async ({page}) 
   }
   await page.reload();
   await expect(link).toBeVisible();
+  await expect(page.locator("#application-progress li.complete")).toHaveCount(4);
+  await expect(page.locator("#application-progress [aria-current]")).toHaveCount(0);
 });
 
 test("instant approval", async ({page}) => {
   await apply(page, {pan: "ABCDE1234F", amount: "100000", phone: "0000000001",
     address: "11 Demo Lane", expected: "approved"});
   await expect(page.getByRole("link", {name: "Download Letter"})).toBeVisible();
+  await expect(page.locator("#application-progress li.complete")).toHaveCount(4);
 });
 
 test("a first-time applicant compares, edits and completes everything in chat", async ({page}) => {
@@ -75,6 +80,7 @@ test("a first-time applicant compares, edits and completes everything in chat", 
   await say(page, "yes", "approved in this simulation");
   await page.reload();
   await expect(page.getByRole("link", {name: "Download Letter"})).toBeVisible();
+  await expect(page.locator("#application-progress li.complete")).toHaveCount(4);
 });
 
 test("low score rejection", async ({page}) => {
@@ -138,6 +144,8 @@ test("an over-limit request returns to sales and reaches a verified PDF", async 
   await page.locator('input[type="file"]').setInputFiles({name:"payroll.pdf", mimeType:"application/pdf", buffer:await slip.body()});
   const link = page.getByRole("link", {name:"Download Letter"});
   await expect(link).toBeVisible();
+  await expect(page.locator("#application-progress li.complete")).toHaveCount(4);
+  await expect(page.locator("#application-progress [aria-current]")).toHaveCount(0);
   const pdf = await page.request.get(await link.getAttribute("href"));
   expect((await pdf.body()).subarray(0,5).toString()).toBe("%PDF-");
   await page.locator("summary").filter({hasText:"Agent trace"}).click();
