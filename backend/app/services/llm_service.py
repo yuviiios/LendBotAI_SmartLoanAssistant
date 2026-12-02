@@ -19,6 +19,23 @@ class NaturalReply(BaseModel):
     reply: str
 
 
+def _safe_provider_error(exc, sensitive_values=()):
+    """Return bounded provider diagnostics without logging prompts, PII, or secrets."""
+    message = getattr(exc, "message", "")
+    if isinstance(message, (dict, list)):
+        message = json.dumps(message, ensure_ascii=False)
+    else:
+        message = str(message or "")
+    for value in sensitive_values:
+        if isinstance(value, str) and len(value) >= 3:
+            message = message.replace(value, "[redacted]")
+    message = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[redacted-key]", message)
+    message = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[redacted-email]", message)
+    message = re.sub(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b", "[redacted-pan]", message, flags=re.I)
+    message = re.sub(r"(?<!\d)(?:\+?91[- ]?)?[6-9]\d{9}(?!\d)", "[redacted-phone]", message)
+    return message[:300]
+
+
 FIELD_WORDS = {
     "monthly_income": r"(?:income|salary|earnings)", "pan": r"PAN",
     "name": r"name", "phone": r"(?:phone|mobile|contact number)",
@@ -175,7 +192,12 @@ class LLMService:
                         model=self.model, **self._usage(response))
             return rendered, "success"
         except Exception as exc:
-            logger.info("llm_fallback", workflow="natural_reply", error_type=type(exc).__name__)
+            logger.info("llm_fallback", workflow="natural_reply", error_type=type(exc).__name__,
+                        http_status=getattr(exc, "code", None),
+                        error_message=_safe_provider_error(exc, (
+                            user_message, json.dumps(recent_history[-6:], ensure_ascii=False),
+                            json.dumps(provider_facts, ensure_ascii=False), os.getenv("GEMINI_API_KEY", ""),
+                        )))
             # Report only known provider categories, never raw provider text or keys.
             error_text = str(exc).lower()
             for marker, reason in (("api_key_invalid", "invalid_key"), ("api key expired", "expired_key"),

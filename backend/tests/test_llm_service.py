@@ -109,6 +109,18 @@ def test_natural_reply_provider_failure_uses_fallback():
         verified_facts={"stage": "HUMAN_REVIEW"}, fallback_reply="Confirm these terms.") == (
             "Confirm these terms.", "fallback_error_TimeoutError")
 
+
+def test_provider_error_diagnostic_redacts_customer_text_and_credentials():
+    from app.services.llm_service import _safe_provider_error
+
+    error = SimpleNamespace(message={"message": "failure near A1234567 and 9876543210", "api_key": "AIza" + "A" * 35})
+    safe = _safe_provider_error(error, ("A1234567", "9876543210", "AIza" + "A" * 35))
+
+    assert "A1234567" not in safe
+    assert "9876543210" not in safe
+    assert "AIza" not in safe
+    assert len(safe) <= 300
+
 @pytest.mark.parametrize("reply", [
     "Thanks for sharing. What is your PAN?",
     "Your application has been approved. Could you share your income and PAN?",
