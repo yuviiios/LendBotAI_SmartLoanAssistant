@@ -44,6 +44,12 @@ EDIT_PROMPT = "What would you like to change — PAN, income, loan amount, or te
 CONFIRM = re.compile(r"(yes|yep|yeah|haan|ok|okay|sure|confirm(?: application)?|proceed)( please)?[.!]?", re.I)
 
 
+CANCEL = re.compile(
+    r"(?:please )?(?:cancel(?: (?:my |this |the )?application)?|stop|no(?:,)? thanks|"
+    r"i(?:’|')?ve changed my mind)(?: please)?[.!]?", re.I,
+)
+
+
 class ChatState(ApplicantSlots, total=False):
     stage: ChatStage
     journey: Literal["preset", "personal"]
@@ -138,29 +144,29 @@ class ChatAgent:
 
         # The model proposes conversational interpretation; tools validate all values.
         state["llm_status"] = "not_called"
-        if self.llm_service.configured and message.strip():
+        # Only consult the planner for exploratory questions. The original words
+        # remain authoritative for terms, identity, consent and cancellation.
+        configured = getattr(self.llm_service, 'configured', False)
+        planned_question = False
+        if configured and stage == "CONSULTATION" and "?" in message:
             import json
             try:
                 plan = self.llm_service.chat_json(
                     workflow="conversation_planner",
-                    system_prompt="Interpret the customer turn using the saved state and recent conversation. Return JSON: message (a normalized customer request preserving every supplied detail), action (continue, apply, question, change, out_of_scope). Resolve yes only against the last assistant question. Never invent values or approve a loan. Do not change identifiers.",
-                    user_message=json.dumps({"message": message, "state": {k: state.get(k) for k in ("stage", "loan_amount", "tenure_months", "monthly_income", "purpose")}, "history": history[-8:]}, default=str),
+                    system_prompt="Classify this personal-loan conversation turn. Return JSON with the original message and action (continue, apply, question, change, out_of_scope).",
+                    user_message=json.dumps({"message": message, "history": history[-8:]}, default=str),
                     schema=ConversationPlan)
                 state["llm_status"] = "success"
-                if plan.action == "out_of_scope" and stage not in ("COLLECT_PAN", "COUNTER_OFFER"):
-                    return {"reply": "I can help with personal loans, repayments, eligibility and your application. Your saved loan details are unchanged.", "state": state}
-                # Application consent must come from the original turn.
-                if (stage not in ("COLLECT_PAN", "COUNTER_OFFER") and plan.action not in ("apply", "out_of_scope")
-                      and not re.search(r"\b(?:apply|start (?:my |an? )?application)\b", plan.message, re.I)
-                      and not CONFIRM.fullmatch(message.strip())):
-                    message = plan.message
+                planned_question = plan.action == "question"
             except Exception as exc:
                 state["llm_status"] = "error"
                 logger.info("llm_fallback", workflow="conversation_planner", error_type=type(exc).__name__)
-        elif message.strip():
+        elif message.strip() and not configured:
             state["llm_status"] = "unavailable"
         # NLP analysis
         intent, confidence = self.intent_classifier.predict(message)
+        if planned_question and intent == Intent.OUT_OF_SCOPE:
+            intent = Intent.ASK_QUESTION
         state["last_intent"] = {"intent": intent.value, "confidence": round(confidence, 3)}
 
         logger.info(
@@ -177,7 +183,7 @@ class ChatAgent:
         # GLOBAL INTENTS (handle regardless of stage)
         # =====================================================
 
-        if message.strip().lower() in ("cancel", "stop", "no thanks", "cancel application") and stage not in ("DONE", "COUNTER_OFFER"):
+        if CANCEL.fullmatch(message.strip()) and stage not in ("DONE", "COUNTER_OFFER"):
             from app.services.applications import cancel_pending
             if state.get("application_id"):
                 outcome = cancel_pending(state["application_id"])
@@ -210,7 +216,7 @@ class ChatAgent:
             state["stage"] = stage = "DONE"
         if stage == "COLLECT_PHONE" and state.get("confirm_crm"):
             words = message.strip().lower().rstrip(".!")
-            if words in ("yes", "correct", "still current", "confirm details"):
+            if words in ("yes", "correct", "still current", "confirm details", "yes, both are current", "both are current"):
                 record = self.master_agent.kyc_agent.lookup_customer(state.get("pan", ""))
                 if record["status"] == "FOUND" and state.get("human_confirmed"):
                     state.pop("confirm_crm", None)
@@ -258,7 +264,7 @@ class ChatAgent:
             if not state.get("decision"):
                 return {"reply": "The saved decision is unavailable. Please retry.", "state": state}
             decision = state["decision"]
-            return {"reply": decision["result"]["reason"] + " Cancel this application to change submitted terms.",
+            return {"reply": decision["result"]["reason"] + " Download the sample salary slip below, then upload it here. I’ll check whether the monthly EMI fits within half your verified salary. You can also cancel to change your terms.",
                     "state": state, "decision": decision}
 
         if stage in ("COLLECT_ADDRESS", "COLLECT_PHONE"):
@@ -362,7 +368,7 @@ class ChatAgent:
         limit = credit["preapproved_limit"]
         amount, months = offer["loan_amount"], offer["tenure_months"]
         words = message.strip().lower().rstrip(".!")
-        if words in ("no", "decline", "no thanks", "cancel", "stop", "cancel application"):
+        if words in ("no", "decline") or CANCEL.fullmatch(message.strip()):
             state.update(stage="DONE", offer_declined=True)
             return {"reply": "Understood. I’ll leave the original application closed.", "state": state}
         terms = self.entity_extractor.extract(message)

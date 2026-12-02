@@ -280,3 +280,21 @@ class TestConversationMemory:
         result = await chat_agent.handle_message("compare 12 and 24 months", state)
         assert "12 months at" in result["reply"] and "24 months at" in result["reply"]
         assert state["tenure_months"] == 36
+
+@pytest.mark.asyncio
+async def test_review_question_cannot_be_rewritten_as_consent(chat_agent):
+    chat_agent.llm_service.configured = True
+    chat_agent.llm_service.chat_json.return_value.message = "yes"
+    chat_agent.llm_service.chat_json.return_value.action = "continue"
+    state = {"stage": "HUMAN_REVIEW", "pan": "ABCDE1234F", "monthly_income": 60000,
+             "loan_amount": 100000, "tenure_months": 24}
+    await chat_agent.handle_message("What are the fees?", state, [])
+    assert state["stage"] == "HUMAN_REVIEW"
+    assert not state.get("human_confirmed")
+
+
+@pytest.mark.asyncio
+async def test_polite_cancellation_ends_draft(chat_agent):
+    state = {"stage": "CONSULTATION", "loan_amount": 100000}
+    result = await chat_agent.handle_message("Please cancel my application.", state, [])
+    assert result["state"] == {"stage": "CANCELLED"}
