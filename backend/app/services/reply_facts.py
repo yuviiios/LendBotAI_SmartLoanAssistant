@@ -33,13 +33,15 @@ def reply_facts(state, decision, cards, fields, reply):
         if offer.get("requires_slip"):
             claims["OFFER"] += ", subject to a salary slip and an EMI within half your verified monthly salary"
         required = ["LIMIT", "OFFER"]
-        action = "Would you like to review the revised terms?"
+        action = ("Would either amount cover what you need, or would you like to explore different terms?"
+                  if offer.get("requires_slip") else "Would the smaller amount cover what you need?")
     elif stage == "AWAITING_SALARY_SLIP":
         agent = "Underwriting"
         action = "Could you upload the sample salary slip so we can check your EMI against your verified salary?"
     elif stage == "DONE" and credit.get("status") == "SANCTIONED":
         agent = "Sanction"
-        claims["OUTCOME"] = "your loan is approved and your sanction letter is ready to download"
+        claims["OUTCOME"] = reply if reply.startswith(("You're welcome", "The annual", "The processing", "EMI is")) else (
+            "your demo loan is approved and your sanction letter is ready to download")
         required = ["OUTCOME"]
     elif stage in ("DONE", "CANCELLED"):
         agent = decision.get("stage", "Master")

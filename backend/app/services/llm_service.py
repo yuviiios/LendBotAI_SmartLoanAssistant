@@ -219,6 +219,9 @@ class LLMService:
                 response = self.client.models.generate_content(
                     model=response_model, contents=contents, config=config)
             reply = NaturalReply.model_validate_json(response.text or "").reply.strip()
+            greeting = r"(?:hi|hey|hello|namaste|good (?:morning|afternoon|evening))"
+            if recent_history and not re.match(rf"\s*{greeting}\b", user_message, re.I):
+                reply = re.sub(rf"^{greeting}(?:\s+there)?[!.:,]\s*", "", reply, count=1, flags=re.I)
             rendered = validate_natural_reply(reply, verified_facts)
             if rendered is None:
                 return fallback_reply, "fallback_validation"

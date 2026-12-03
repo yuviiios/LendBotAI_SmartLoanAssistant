@@ -522,3 +522,13 @@ footer {
 .agent-trace { padding: 16px 20px; margin: 12px 0; }
 .agent-trace summary { cursor: pointer; font-weight: 600; }
 .agent-trace li { margin-top: 6px; }
+.review-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+}
+
+.review-details dd {
+  margin: 4px 0 0;
+  font-weight: 600;
+}

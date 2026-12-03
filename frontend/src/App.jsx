@@ -12,6 +12,31 @@ const unavailable = "This browser can no longer open the saved chat. Select New 
 
 // Older transcripts retain redaction receipts. Never render those as user messages.
 const privateReceipt = /\[(?:applicant details supplied|contact detail supplied|detail hidden|phone hidden)\]/i;
+const inr = value => "₹" + value.toLocaleString("en-IN", {maximumFractionDigits: 2});
+const percent = value => value.toLocaleString("en-IN", {style: "percent", maximumFractionDigits: 1});
+
+function ReviewCard({ details: d }) {
+  const rows = [
+    ["Loan amount", inr(d.amount)], ["Monthly EMI", inr(d.emi)],
+    ["Tenure", `${d.months} months`], ["Annual rate", `${d.rate}%`],
+    ["Stated monthly income", inr(d.income)], ["Income used by EMI", percent(d.emi_ratio)],
+    ["Total interest", inr(d.interest)], ["Total instalments", inr(d.total)],
+    ["Estimated processing fee", `${inr(d.fee_min)}–${inr(d.fee_max)}`],
+    ["Name", d.name], ["PAN", d.masked_pan], ["Phone", d.phone_ending && `••••••${d.phone_ending}`],
+    ["Registered city", d.location],
+  ];
+  return <section className="action-card" aria-label="Application review">
+    <h3>Application Summary</h3>
+    <p>Personal loan{d.purpose && ` · ${d.purpose}`}</p>
+    <dl className="review-details">
+      {rows.filter(([, value]) => value).map(([label, value]) =>
+        <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
+    {d.emi_ratio >= 1 && <p role="status">The EMI {d.emi_ratio > 1 ? "exceeds" : "uses"} your entire stated monthly income. Consider a smaller amount or longer term before confirming.</p>}
+    {d.emi_ratio > 0.5 && d.emi_ratio < 1 && <p>The EMI uses more than half your stated income. Check what you can comfortably repay before confirming.</p>}
+    <p>Confirm these demo terms or edit your application.</p>
+  </section>;
+}
 
 async function readJson(response) {
   const fallback = "We couldn’t process that request. Please try again.";
@@ -278,14 +303,14 @@ function App() {
         <div className="workspace">
           <section
             className="consultation panel"
-            aria-label="Loan consultation"
+            aria-label={view.approved ? "Application approved" : "Loan consultation"}
           >
             <div className="chat-heading">
               <div className="heading-group">
                 <span className="consult-icon" aria-hidden="true">
                   ≡
                 </span>
-                <h2>Loan consultation</h2>
+                <h2>{view.approved ? "Application approved" : "Loan consultation"}</h2>
               </div>
               <span className={"status " + (view.approved ? "approved" : "")}>
                 {accessError ? "Chat unavailable" : !messages.length ? "New application" : view.status}
@@ -333,7 +358,10 @@ function App() {
                   <span className="sender">
                     {msg.role === "user" ? "You" : "Lending assistant"}
                   </span>
-                  <div>{(msg.cards?.length ? msg.text.replace(/,\s*total instalments ₹[\d,.]+, including ₹[\d,.]+ interest before fees\./g, ".") : msg.text).replace(/\*\*(.*?)\*\*/g, "$1")}</div>
+                  {msg.role === "bot" && i === visibleMessages.length - 1 &&
+                   view.reviewDetails && msg.text.startsWith("Application Summary") ? (
+                    <ReviewCard details={view.reviewDetails} />
+                  ) : <div>{(msg.cards?.length ? msg.text.replace(/,\s*total instalments ₹[\d,.]+, including ₹[\d,.]+ interest before fees\./g, ".") : msg.text).replace(/\*\*(.*?)\*\*/g, "$1")}</div>}
                   {msg.cards?.map(card => <section className="panel" key={card.months} aria-label="Repayment estimate" style={{padding: "16px", marginTop: "8px"}}>
                     <strong>{card.months} months · {card.rate}% p.a.</strong>
                     <p>Monthly EMI ₹{card.emi.toLocaleString("en-IN")}</p>
@@ -348,11 +376,22 @@ function App() {
                 </div>
               )}
               {!accessError && view.offer && !isLoading && (
+                <>
+                {view.offerOptions.map(option => (
+                  <section className="action-card" key={option.loan_amount}>
+                    <h3>{option.requires_slip ? "Conditional loan" : "Within your pre-approved limit"} · {inr(option.loan_amount)}</h3>
+                    <p>{option.tenure_months} months · {option.annual_rate}% p.a. · {inr(option.emi)} monthly EMI</p>
+                    {view.monthlyIncome > 0 && <p>{percent(option.emi / view.monthlyIncome)} of stated monthly income</p>}
+                    <small>{option.requires_slip ? "Requires a salary slip and an EMI within half your verified salary." : "No salary slip required under demo policy."}</small>
+                  </section>
+                ))}
                 <div className="starters" aria-label="Revised loan options">
                   <button onClick={() => sendMessage("Review revised terms")}>Review revised terms</button>
-                  <button onClick={() => sendMessage("Use pre-approved limit")}>Use pre-approved limit</button>
+                  {(view.offerOptions.length !== 1 || view.offerOptions[0]?.requires_slip) &&
+                    <button onClick={() => sendMessage("Use pre-approved limit")}>Use pre-approved limit</button>}
                   <button onClick={() => sendMessage("Decline")}>Decline</button>
                 </div>
+                </>
               )}
               {!accessError && view.review && !isLoading && (
                 <div className="starters" aria-label="Application actions">
@@ -390,6 +429,9 @@ function App() {
                 <section className="action-card approval">
                   <span className="small-label">APPROVED</span>
                   <h3>Your sanction letter is ready</h3>
+                  {view.amount != null && view.emi != null && (
+                    <p>Demo personal loan · {inr(view.amount)} · {inr(view.emi)} monthly EMI · {view.tenure} months at {view.rate}% p.a.</p>
+                  )}
                   <a
                     href={apiUrl + sanctionUrl}
                     target="_blank"
@@ -397,6 +439,8 @@ function App() {
                   >
                     Download Letter
                   </a>
+                  <p>Review the letter and approved terms. Sanction does not mean funds have been disbursed.</p>
+                  <p>Is there anything else you’d like to know about your approved loan?</p>
                 </section>
               )}
               <div ref={messagesEndRef} />

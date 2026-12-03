@@ -58,6 +58,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         row, owner = sessions.begin(req.session_id, req.revision)
         resume_chat(row)
         state = row["state"]
+        before_terms = tuple(state.get(key) for key in ("loan_amount", "tenure_months", "monthly_income"))
         previous_application_id = state.get("application_id")
         if req.campaign and row["revision"] == 0:
             state["campaign"] = req.campaign
@@ -90,7 +91,9 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             check_signature = [result["state"].get(key) for key in ("pan", "phone", "address")] + [score]
             if (score is not None and result["state"].get("application_id") != previous_application_id
                     and state.get("announced_checks") != check_signature):
-                checks_announcement = f"KYC verified against CRM. Credit bureau check complete — score {score}/900."
+                source = ("Fictional applicant details checked against the generated demo profile."
+                          if result["state"].get("profile") else "KYC verified against the registered demo CRM record.")
+                checks_announcement = f"{source} Mock credit bureau score: {score}/900."
         result["reply"] = indian_currency_text(result["reply"])
         result["state"]["owner_digest"] = row["state"].get("owner_digest") or principal.get()
         draft = result["state"]
@@ -117,6 +120,9 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
                                   total=round(emi * months, 2), interest=round(emi * months - draft["loan_amount"], 2)))
         result["repayment_cards"] = cards
         facts = reply_facts(draft, decision, cards, result.pop("next_required_fields", []), result["reply"])
+        if advice := result.pop("sales_advice", None):
+            facts["claims"]["ADVICE"] = indian_currency_text(advice.rstrip("."))
+            facts["required_claims"].append("ADVICE")
         prior = [{"role": turn["role"], "content": redact(turn["content"], draft)}
                  for turn in history[:-2][-6:]]
         if "Application Summary — Please Review" in result["reply"]:
@@ -128,6 +134,17 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         if checks_announcement:
             result["reply"] = checks_announcement + "\n\n" + result["reply"]
             draft["announced_checks"] = check_signature
+        current_terms = tuple(draft.get(key) for key in ("loan_amount", "tenure_months", "monthly_income"))
+        amount, months, income = current_terms
+        if (current_terms != before_terms and amount and months and income
+                and draft.get("stage", "").startswith(("COLLECT_", "DRAFT_"))
+                and draft.get("estimated_emi", 0) >= income):
+            emi = draft["estimated_emi"]
+            advisory = indian_currency_text(
+                f"An EMI of ₹{emi:,.2f} uses your entire stated monthly income of ₹{income:,.2f} or more. "
+                "You can compare a smaller amount or longer term before confirming."
+            )
+            result["reply"] = advisory + "\n\n" + result["reply"]
         history[-1]["content"] = result["reply"]
         revision = row["revision"] + 1
         sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)

@@ -46,6 +46,10 @@ def public_state(state):
     view = {key: state[key] for key in ("stage", "editing", "loan_amount", "tenure_months",
             "estimated_emi", "annual_rate", "decision", "comparison_months", "previous_trace") if key in state}
     view["quick_replies"] = []
+    if state.get("stage") == "HUMAN_REVIEW" and not state.get("editing") and state.get("application_review"):
+        view["application_review"] = state["application_review"]
+    if state.get("stage") == "COUNTER_OFFER":
+        view["monthly_income"] = state.get("monthly_income")
     if state.get("stage") == "CONSULTATION" and state.get("loan_amount"):
         tenure = state.get("tenure_months")
         if tenure in (24, 36):

@@ -72,8 +72,13 @@ class SalesAgent:
                      if amount > limit else "This amount is within your pre-approved limit.")
         summary = (f"Your pre-approved limit is ₹{limit:,.0f}. We can review ₹{amount:,.0f} over {months} months "
                    f"at {rate}% p.a., with an estimated EMI of ₹{emi:,.2f}. {condition}")
-        return dict(loan_amount=amount, tenure_months=months, annual_rate=rate,
-                    emi=emi, requires_slip=amount > limit, summary=summary)
+        options = []
+        if amount > limit and self.match_product(limit, months):
+            options.append(dict(loan_amount=limit, tenure_months=months, annual_rate=rate,
+                                emi=calculate_emi(limit, rate, months), requires_slip=False))
+        options.append(dict(loan_amount=amount, tenure_months=months, annual_rate=rate,
+                            emi=emi, requires_slip=amount > limit))
+        return dict(**options[-1], summary=summary, options=options)
 
     def explain_products(self) -> Dict[str, Any]:
         products = []

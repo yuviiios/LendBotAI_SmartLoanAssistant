@@ -13,7 +13,7 @@ async function say(page, message, reply) {
 async function apply(page, {pan, amount, phone, address, expected}) {
   await page.goto("/?campaign=education");
   await say(page, "Hello", "education");
-  await say(page, "I need " + amount + " for course fees", "estimated EMI");
+  await say(page, "I need " + amount + " for course fees", "Monthly EMI");
   await say(page, pan, "income");
   await say(page, "60000", "36 months");
   await say(page, "24 months", "Application Summary");
@@ -60,7 +60,7 @@ test("instant approval", async ({page}) => {
 test("a first-time applicant compares, edits and completes everything in chat", async ({page}) => {
   await page.goto("/");
   await say(page, "Can I afford a loan with a 30k salary?", "How much");
-  await say(page, "I need 1 lakh", "stated income");
+  await say(page, "I need 1 lakh", "Monthly EMI");
   await page.getByRole("button", {name: "24 months", exact: true}).click();
   await expect(page.locator(".message.bot").last()).toContainText("24 months at");
   await page.getByRole("button", {name: "Start application"}).click();
@@ -76,7 +76,7 @@ test("a first-time applicant compares, edits and completes everything in chat", 
   await expect(page.getByRole("log")).not.toContainText("[applicant details supplied]");
   await expect(page.getByRole("log")).toContainText("Sample Applicant");
   await say(page, "phone is 0000000012, address is 12 Sample Road", "Application Summary");
-  await say(page, "change tenure to 36 months", "36 months at");
+  await say(page, "change tenure to 36 months", "36 months");
   await say(page, "yes", "application is approved");
   await page.reload();
   await expect(page.getByRole("link", {name: "Download Letter"})).toBeVisible();
@@ -91,17 +91,17 @@ test("low score rejection", async ({page}) => {
 
 test("changing tenure survives refresh and updates the progress panel", async ({ page }) => {
   await page.goto("/");
-  await say(page, "Need 2 lakh", "estimated EMI");
+  await say(page, "Need 2 lakh", "Monthly EMI");
   await say(page, "ABCDE1234F", "income");
   await say(page, "23k", "36 months");
   await say(page, "1.2 years", "14.4 months");
   await say(page, "12 months", "Application Summary");
-  const before = await page.getByText("Monthly EMI", { exact: true }).locator("+ dd").innerText();
+  const before = await page.getByRole("region", { name: "Application review" }).getByText("Monthly EMI", { exact: true }).locator("+ dd").innerText();
   await say(page, "No", "change");
   await say(page, "Tenure", "12 months");
   await page.reload();
   await say(page, "24", "Application Summary");
-  const emi = page.getByText("Monthly EMI", { exact: true }).locator("+ dd");
+  const emi = page.getByRole("region", { name: "Application review" }).getByText("Monthly EMI", { exact: true }).locator("+ dd");
   await expect(emi).not.toHaveText(before);
   const revised = await emi.innerText();
   await page.reload();
@@ -119,14 +119,14 @@ test("lost ownership blocks the stale chat and New Chat can greet and resume", a
   await expect(page.getByPlaceholder("Type your message...")).toBeDisabled();
   await page.getByRole("button", { name: "New Chat" }).click();
   await say(page, "Hello", "borrow");
-  await say(page, "Need 2 lakh", "estimated EMI");
+  await say(page, "Need 2 lakh", "Monthly EMI");
   await page.reload();
   await expect(page.getByRole("log")).toContainText("Need 2 lakh");
 });
 
 test("an over-limit request returns to sales and reaches a verified PDF", async ({ page }) => {
   await page.goto("/");
-  await say(page, "I want loan of 12 L", "estimated EMI");
+  await say(page, "I want loan of 12 L", "Monthly EMI");
   
   await say(page, "36 months", "Shall I check");
   await say(page, "apply", "income");
@@ -163,7 +163,7 @@ test("an over-limit request returns to sales and reaches a verified PDF", async 
 test("marriage request keeps history and waits for income", async ({page}) => {
   await page.goto("/");
   await say(page, "Hey", "borrow");
-  await say(page, "I need 1750000 loan for marriage", "estimated EMI");
+  await say(page, "I need 1750000 loan for marriage", "Monthly EMI");
   await expect(page.locator('[aria-label="Repayment estimate"]').first()).toBeVisible();
   await say(page, "18 months", "selected 18 months");
   await say(page, "yes", "monthly income");
@@ -172,4 +172,14 @@ test("marriage request keeps history and waits for income", async ({page}) => {
   await page.reload();
   await expect(page.locator(".message.user")).toHaveCount(5);
   await expect(page.getByRole("log")).not.toContainText("couldn’t process");
+});
+
+test("repayment guidance uses the customer's budget without selecting a term", async ({page}) => {
+  await page.goto("/");
+  await say(page, "I need 185500", "Monthly EMI");
+  await page.getByRole("button", {name: "Help me decide"}).click();
+  await expect(page.locator(".message.bot").last()).toContainText("comfortable paying");
+  await say(page, "7000", "shortest available within your EMI budget");
+  await expect(page.getByRole("button", {name: "Start application"})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "32 months", exact: true})).toBeVisible();
 });
