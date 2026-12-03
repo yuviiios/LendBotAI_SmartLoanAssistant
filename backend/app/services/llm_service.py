@@ -52,6 +52,15 @@ def validate_natural_reply(reply, facts):
     if action := facts.get("next_required_action"):
         replacements["ACTION"] = action
         required.add("ACTION")
+        # Keep complete generated statements when the model redundantly ends
+        # with its own question or puts introductory words around ACTION.
+        if reply.count("[[ACTION]]") == 1 and not facts.get("next_required_fields"):
+            prefix, suffix = reply.split("[[ACTION]]")
+            if not suffix.strip().strip(".!?"):
+                statements = re.findall(r"[^.!?]+[.!?]", prefix)
+                clean = " ".join(s.strip() for s in statements if not s.endswith("?"))
+                if clean and "[[" not in prefix:
+                    reply = clean + " [[ACTION]]"
     tokens = re.findall(r"\[\[([A-Z_]+)\]\]", reply)
     if "ACTION" in tokens and not re.search(r"(?:^|[.!?]\s+)\[\[ACTION\]\](?:\s|$)", reply):
         return None
@@ -187,7 +196,7 @@ class LLMService:
                         "INR figures in Indian format. Do not write "
                     "numbers, decisions, promises, rates or offers yourself. Use [[TRADEOFF]] for a "
                     "comparison if present; the cards show the breakdown. Include [[ACTION]] exactly "
-                    "once as the only question, with no surrounding words or punctuation, if next_required_action is present. "
+                    "once as the only question if next_required_action is present. Example: 'I can help you compare repayments. [[ACTION]]' "
                     "Greet only on the first turn. Avoid corporate filler such as completely understand, smooth and hassle-free, and trusted personal loan partner. "
                     "Ask explicitly for every next_required_field "
                     "in a single friendly question. When requesting PAN, briefly explain that it matches the demo customer profile. "
