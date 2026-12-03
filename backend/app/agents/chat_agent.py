@@ -565,7 +565,7 @@ class ChatAgent:
         if words in ("resume", "keep current terms", "never mind"):
             state.pop("editing", None)
             pending = None
-        if words in ("no", "nope", "nah", "change it", "edit", "edit details") or (intent == Intent.MODIFY and not updates):
+        if words in ("change it", "edit", "edit details") or (stage == "HUMAN_REVIEW" and words in ("no", "nope", "nah")):
             state["editing"] = "choose"
             return respond(EDIT_PROMPT + (" You can also edit name, purpose, phone or address." if state.get("journey") == "personal" else ""))
         if words == "the previous one":
@@ -627,15 +627,22 @@ class ChatAgent:
             state.update(updates)
             state.pop("editing", None)
             state.pop("human_confirmed", None)
-        if stage == "CONSULTATION" and not (applying or state.get("journey") == "preset"):
+        if (stage == "CONSULTATION" and state.get("journey") != "preset"
+                and (not applying or not state.get("tenure_months") or not state.get("loan_amount"))):
             amount = state.get("loan_amount")
             if not amount:
+                if re.search(r"\b(?:buy|purchase|finance)\b.*\bcar\b", words) and "personal loan" not in words and not state.get("car_scope_asked"):
+                    state["car_scope_asked"] = True
+                    return respond("Would you like to cover the full purchase price or just part of it, such as the down payment?")
                 focus = self.master_agent.sales_agent.discovery_focus(state.get("purpose", ""), self.llm_service)
                 if focus == "wedding":
                     return respond("Congratulations on the upcoming wedding! How much would you like to borrow? We can find a comfortable monthly repayment together.")
                 return respond("How much would you like to borrow? I can compare monthly repayments.")
             months = state.get("tenure_months")
-            choices = [months] if months else [24, 36]
+            choices = [months] if months else [24, 36, 48]
+            if words in ("help me decide", "lower monthly emi", "shorter repayment period") and not months:
+                state["comparison_months"] = choices
+                return respond("A longer term lowers your monthly payment but usually costs more in interest. A shorter term costs less overall. Which term fits your budget?")
             state.pop("comparison_months", None)
             if months:
                 self._update_estimate(state)
@@ -644,8 +651,8 @@ class ChatAgent:
                                    "Shall I check which offer you qualify for?")
             state["comparison_months"] = choices
             pitch = self.master_agent.sales_agent.comparison_intro(state.get("purpose") or state.get("sales_focus"))
-            return respond(pitch + "\n".join(self._quote(amount, n, state.get("monthly_income")) for n in choices) +
-                           "\n" + self._fees(amount) + " Choose a tenure, or say ‘apply’ to start your application.")
+            return respond(pitch + self._fees(amount) +
+                           " Would you prefer a lower monthly EMI or a shorter repayment period?")
         if state.get("loan_amount") and state.get("tenure_months"):
             self._update_estimate(state)
         if applying and stage == "CONSULTATION":
@@ -666,7 +673,7 @@ class ChatAgent:
                 fields = [key]
                 if key == "monthly_income" and not state.get("pan"):
                     fields.append("pan")
-                    prompt = "What is your monthly income, and what is your PAN?"
+                    prompt = "We use your PAN to match your demo profile and your income to assess affordability. What is your monthly income and PAN?"
                 if key == "name" and not state.get("phone"):
                     fields.append("phone")
                     prompt = "What full name and phone number should we use for your application?"

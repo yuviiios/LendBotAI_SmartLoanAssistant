@@ -60,6 +60,8 @@ def validate_natural_reply(reply, facts):
     if not required.issubset(tokens) or set(tokens) - replacements.keys() or len(tokens) != len(set(tokens)):
         return None
     prose = re.sub(r"\[\[[A-Z_]+\]\]", "", reply)
+    if action and "?" in prose and not facts.get("next_required_fields"):
+        return None
     # Bind financial statements to whole verified clauses so amounts cannot swap roles.
     if re.search(r"[\d₹%\[\]]|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|hundred|"
                  r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|million|billion|double|half|thousand|lakhs?|crores?|percent|approved?|approval|guarantee\w*|sanction\w*|"
@@ -185,10 +187,11 @@ class LLMService:
                         "INR figures in Indian format. Do not write "
                     "numbers, decisions, promises, rates or offers yourself. Use [[TRADEOFF]] for a "
                     "comparison if present; the cards show the breakdown. Include [[ACTION]] exactly "
-                    "once as a standalone sentence, with no surrounding words or punctuation, if next_required_action is present. "
+                    "once as the only question, with no surrounding words or punctuation, if next_required_action is present. "
                     "Greet only on the first turn. Avoid corporate filler such as completely understand, smooth and hassle-free, and trusted personal loan partner. "
                     "Ask explicitly for every next_required_field "
-                    "in a single friendly question. Never infer consent, approval, or completed checks."
+                    "in a single friendly question. When requesting PAN, briefly explain that it matches the demo customer profile. "
+                    "Never infer consent, approval, or completed checks."
                 ),
                 response_mime_type="application/json", response_schema=NaturalReply,
                 temperature=0,

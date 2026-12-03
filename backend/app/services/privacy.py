@@ -53,7 +53,7 @@ def public_state(state):
         elif tenure:
             view["quick_replies"] = ["Start application"]
         elif state.get("comparison_months"):
-            view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]] + ["Start application"]
+            view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]] + ["Help me decide"]
     if state.get("pan"):
         view["masked_pan"] = redact(state["pan"], {})
     return view
