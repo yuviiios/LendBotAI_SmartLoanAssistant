@@ -73,7 +73,7 @@ def validate_natural_reply(reply, facts):
 
 class LLMService:
     def __init__(self, api_key: str | None, model: str | None = None):
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.fallback_model = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.8-flash")
         self.client = genai.Client(
             api_key=api_key,
