@@ -58,6 +58,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         row, owner = sessions.begin(req.session_id, req.revision)
         resume_chat(row)
         state = row["state"]
+        previous_application_id = state.get("application_id")
         if req.campaign and row["revision"] == 0:
             state["campaign"] = req.campaign
         # Replaying a confirmed turn after a crash reopens the same application.
@@ -82,11 +83,14 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             sessions.finish(req.session_id, owner)
             raise
         decision = result.get("decision") or result["state"].get("decision") or {}
+        checks_announcement = ""
         if "KYC" in decision.get("trace", []) and decision.get("stage") in ("CREDIT", "SANCTION"):
             checks = decision.get("checks") or []
             score = checks[-1].get("score") if checks else decision.get("result", {}).get("score")
-            if score is not None and req.message.strip().lower() in ("yes", "confirm application", "confirm", "proceed"):
-                result["reply"] = f"KYC verified against CRM. Credit bureau check complete — score {score}/900.\n\n" + result["reply"]
+            check_signature = [result["state"].get(key) for key in ("pan", "phone", "address")] + [score]
+            if (score is not None and result["state"].get("application_id") != previous_application_id
+                    and state.get("announced_checks") != check_signature):
+                checks_announcement = f"KYC verified against CRM. Credit bureau check complete — score {score}/900."
         result["reply"] = indian_currency_text(result["reply"])
         result["state"]["owner_digest"] = row["state"].get("owner_digest") or principal.get()
         draft = result["state"]
@@ -115,9 +119,15 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         facts = reply_facts(draft, decision, cards, result.pop("next_required_fields", []), result["reply"])
         prior = [{"role": turn["role"], "content": redact(turn["content"], draft)}
                  for turn in history[:-2][-6:]]
-        result["reply"], draft["llm_status"] = get_chat_agent().llm_service.generate_natural_reply(
-            user_message=redact(content, draft), recent_history=prior,
-            verified_facts=facts, fallback_reply=result["reply"])
+        if "Application Summary — Please Review" in result["reply"]:
+            draft["llm_status"] = "structured_summary"
+        else:
+            result["reply"], draft["llm_status"] = get_chat_agent().llm_service.generate_natural_reply(
+                user_message=redact(content, draft), recent_history=prior,
+                verified_facts=facts, fallback_reply=result["reply"])
+        if checks_announcement:
+            result["reply"] = checks_announcement + "\n\n" + result["reply"]
+            draft["announced_checks"] = check_signature
         history[-1]["content"] = result["reply"]
         revision = row["revision"] + 1
         sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)

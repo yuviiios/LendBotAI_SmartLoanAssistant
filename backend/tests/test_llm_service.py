@@ -170,6 +170,13 @@ def test_complete_bundled_question_is_the_whole_reply():
     assert validate_natural_reply(reply, {"next_required_fields": ["monthly_income", "pan"]}) == reply
 
 
+def test_action_placeholder_must_be_a_complete_sentence():
+    from app.services.llm_service import validate_natural_reply
+    facts = {"next_required_action": "How much would you like to borrow?"}
+    assert validate_natural_reply("How much today, [[ACTION]]?", facts) is None
+    assert validate_natural_reply("Welcome. [[ACTION]]", facts) == "Welcome. How much would you like to borrow?"
+
+
 def test_selected_tenure_reply_uses_verified_placeholders_instead_of_template_numbers():
     from app.services.llm_service import validate_natural_reply
     from app.services.reply_facts import reply_facts
