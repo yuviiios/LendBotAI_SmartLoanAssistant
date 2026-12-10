@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import ApplicationPanel from "./ApplicationPanel";
 import { applicationView } from "./applicationView";
 import "./App.css";
@@ -43,7 +43,7 @@ async function readJson(response) {
   if (!response.headers.get("content-type")?.includes("application/json")) throw new Error(fallback);
   let data;
   try { data = await response.json(); } catch { throw new Error(fallback); }
-  if (data?.error === true || (!response.ok && response.status !== 409 && response.status !== 404)) throw new Error(fallback);
+  if (data?.error === true) throw new Error(fallback);
   return data;
 }
 
@@ -76,15 +76,15 @@ function App() {
     if (feed) feed.scrollTop = feed.scrollHeight;
   }, [messages, isLoading]);
 
-  function restore(data) {
+  const restore = useCallback((data) => {
     revision.current = data.revision;
-    setView(applicationView(data.state, data.decision, view, data.progress));
-    setMessages(data.history.map(({ role, content }) => ({
-      role: role === "user" ? "user" : "bot", text: content,
+    setView(previous => applicationView(data.state, data.decision, previous, data.progress));
+    setMessages(data.history.map(({ role, content, repayment_cards }) => ({
+      role: role === "user" ? "user" : "bot", text: content, cards: repayment_cards,
     })));
     setPending(data.decision?.result?.status === "HOLD" ? data.decision : null);
     setSanctionUrl(data.decision?.result?.document?.download_url || null);
-  }
+  }, []);
 
   useEffect(() => {
     const savedId = sessionStorage.getItem("lendbot-session");
@@ -121,7 +121,7 @@ function App() {
       if (!controller.signal.aborted) setIsLoading(false);
     });
     return () => controller.abort();
-  }, [sessionId]);
+  }, [sessionId, restore]);
 
   async function uploadSlip(file) {
     if (!file || !pending || isLoading) return;
@@ -162,11 +162,10 @@ function App() {
       ]);
       setSanctionUrl(result.document?.download_url || null);
       setPending(null);
-    } catch {
-      setView(previous => ({ ...previous, options: [] }));
+    } catch (error) {
       setMessages((previous) => [
         ...previous,
-        { role: "bot", text: "We couldn’t process that request. Please try again." },
+        { role: "bot", text: error instanceof TypeError ? "Upload failed. Please try again." : error.message },
       ]);
     } finally {
       sending.current = false;
@@ -208,11 +207,15 @@ function App() {
       const data = await readJson(response);
       if (response.status === 404) {
         setAccessError(unavailable);
-        return;
+        throw new Error(unavailable);
       }
       if (response.status === 409) {
         const latest = await fetch(apiUrl + "/api/chat/" + sessionId, { credentials: "include" });
-        if (latest.ok) { const saved = await readJson(latest); revision.current = saved.revision; }
+        if (latest.ok) {
+          restore(await readJson(latest));
+          throw new Error("This chat changed in another tab. Review the latest reply, then send your message again.");
+        }
+        if (latest.status === 404) setAccessError(unavailable);
       }
       if (!response.ok)
         throw new Error(
@@ -237,9 +240,12 @@ function App() {
       if (data.sanction_letter_url) {
         setSanctionUrl(data.sanction_letter_url);
       }
-    } catch {
-      setView(previous => ({ ...previous, options: [] }));
-      setMessages((prev) => [...prev, { role: "bot", text: "We couldn’t process that request. Please try again." }]);
+    } catch (error) {
+      setInput(current => current || message);
+      setMessages(previous => [
+        ...previous.filter(turn => turn !== userMessage),
+        { role: "bot", text: error instanceof TypeError ? "We couldn’t process that request. Please try again." : error.message },
+      ]);
     } finally {
       sending.current = false;
       setIsLoading(false);

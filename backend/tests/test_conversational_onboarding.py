@@ -172,9 +172,25 @@ def test_hypothetical_quote_preserves_the_application_draft():
     selected = turn("24 months")["state"]
     quote = turn("What if I borrow 2 lakh for 36 months with a 60k salary?")
     assert "36 months at" in quote["reply"]
+    assert [(card["amount"], card["months"]) for card in quote["repayment_cards"]] == [(200000, 36)]
     assert quote["state"]["estimated_emi"] == selected["estimated_emi"]
+    restored = client.get(f"/api/chat/{session}").json()
+    assert restored["history"][-1]["repayment_cards"] == quote["repayment_cards"]
     state = turn("apply")["state"]
     assert (state["loan_amount"], state["tenure_months"], state["stage"]) == (100000, 24, "COLLECT_PAN")
+
+
+def test_selecting_a_quoted_option_uses_its_amount_and_tenure():
+    client = TestClient(app)
+    session = str(uuid4())
+
+    def turn(message):
+        return client.post("/api/chat", json=dict(session_id=session, message=message)).json()
+
+    quote = turn("What if I borrow 2 lakh for 36 months?")
+    assert "loan_amount" not in quote["state"]
+    selected = turn("first one")["state"]
+    assert (selected["loan_amount"], selected["tenure_months"]) == (200000, 36)
 
 
 def test_resume_previously_hidden_name_at_old_purpose_question():

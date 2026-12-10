@@ -171,7 +171,7 @@ test("marriage request keeps history and waits for income", async ({page}) => {
   await say(page, "150000", "PAN");
   await page.reload();
   await expect(page.locator(".message.user")).toHaveCount(5);
-  await expect(page.getByRole("log")).not.toContainText("couldn’t process");
+  await expect(page.getByRole("log")).not.toContainText("couldnâ€™t process");
 });
 
 test("repayment guidance uses the customer's budget without selecting a term", async ({page}) => {
@@ -182,4 +182,37 @@ test("repayment guidance uses the customer's budget without selecting a term", a
   await say(page, "7000", "shortest available within your EMI budget");
   await expect(page.getByRole("button", {name: "Start application"})).toHaveCount(0);
   await expect(page.getByRole("button", {name: "32 months", exact: true})).toBeVisible();
+});
+
+test("comparison cards stay with the quoted reply after a refresh", async ({page}) => {
+  await page.goto("/");
+  await say(page, "I need 1 lakh", "Monthly EMI");
+  await say(page, "24 months", "selected 24 months");
+  await say(page, "Compare 36 or 48 months", "Which terms");
+  const cards = page.locator(".message.bot").last().getByLabel("Repayment estimate");
+  await expect(cards).toHaveCount(2);
+  await page.reload();
+  await expect(cards.nth(0)).toContainText("36 months");
+  await expect(cards.nth(1)).toContainText("48 months");
+  await expect(page.getByRole("complementary", {name: "Application overview"})).toContainText("24 months");
+});
+
+test("a stale tab restores the latest chat and keeps the unsent message", async ({page, context}) => {
+  await page.goto("/");
+  await say(page, "I need 1 lakh", "Monthly EMI");
+  await say(page, "24 months", "selected 24 months");
+  const session = await page.evaluate(() => sessionStorage.getItem("lendbot-session"));
+  const staleTab = await context.newPage();
+  await staleTab.addInitScript(id => sessionStorage.setItem("lendbot-session", id), session);
+  await staleTab.goto("/");
+  await expect(staleTab.getByPlaceholder("Type your message...")).toBeEnabled();
+
+  await say(page, "36 months", "selected 36 months");
+  const unsent = "What is the interest rate?";
+  await say(staleTab, unsent, "This chat changed in another tab");
+  await expect(staleTab.getByRole("log")).toContainText("selected 36 months");
+  await expect(staleTab.getByPlaceholder("Type your message...")).toHaveValue(unsent);
+  await expect(staleTab.getByRole("complementary", {name: "Application overview"})).toContainText("36 months");
+  await staleTab.getByPlaceholder("Type your message...").press("Enter");
+  await expect(staleTab.locator(".message.bot").last()).toContainText("annual interest rate");
 });

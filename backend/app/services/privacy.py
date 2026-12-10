@@ -38,7 +38,10 @@ def safe_history(history, state):
                 masked = pan[:2] + "*******" + pan[-1]
                 content = re.sub(re.escape(masked), pan, content, flags=re.I)
         is_user = message["role"] == "user"
-        result.append({"role": message["role"], "content": redact(content, state, show_name=is_user, show_pan=is_user)})
+        turn = {"role": message["role"], "content": redact(content, state, show_name=is_user, show_pan=is_user)}
+        if not is_user and message.get("repayment_cards"):
+            turn["repayment_cards"] = message["repayment_cards"]
+        result.append(turn)
     return result
 
 

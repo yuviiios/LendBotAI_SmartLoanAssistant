@@ -68,6 +68,7 @@ class ChatState(ApplicantSlots, total=False):
     annual_rate: float
     estimated_emi: float
     comparison_months: list[int]
+    comparison_amount: float
     awaiting_application_intent: bool
     human_confirmed: bool
     submission_key: str
@@ -424,13 +425,21 @@ class ChatAgent:
             reply = f"{prefix} {summary} {question}"
         return {"reply": reply, "state": state, "decision": decision}
 
-    def _quote(self, amount, months, income=None):
+    def repayment_card(self, amount, months):
         rules = self.master_agent.sales_agent.supported_products["personal_loan"]
         rate = rules["interest_rate"]
         emi = self.master_agent.credit_agent.calculate_emi(amount, rate, months)
         total = round(emi * months, 2)
-        line = (f"{months} months at {rate}% p.a.: estimated EMI ₹{emi:,.2f}, "
-                f"total instalments ₹{total:,.2f}, including ₹{total-amount:,.2f} interest before fees.")
+        return dict(amount=amount, months=months, rate=rate, emi=emi, total=total, interest=round(total - amount, 2))
+
+    def _quote(self, amount, months, income=None):
+        return self._describe_quote(self.repayment_card(amount, months), income)
+
+    @staticmethod
+    def _describe_quote(card, income):
+        emi = card["emi"]
+        line = (f"{card['months']} months at {card['rate']}% p.a.: estimated EMI ₹{emi:,.2f}, "
+                f"total instalments ₹{card['total']:,.2f}, including ₹{card['interest']:,.2f} interest before fees.")
         if income:
             ratio = emi / income
             line += f" EMI uses {ratio:.1%} of your stated income."
@@ -546,16 +555,20 @@ class ChatAgent:
             if pair:
                 comparison_tenures = [int(pair[1]), int(pair[2])]
                 terms = terms[:pair.start()] + terms[pair.end():]
+        selected_quote_amount = None
         if stage == "CONSULTATION" and state.get("comparison_months") and not pending:
             if words in ("first one", "the first one", "second one", "the second one", "the latter"):
                 index = 0 if "first" in words else 1
                 if index < len(state["comparison_months"]):
                     terms = f"{state['comparison_months'][index]} months"
+                    selected_quote_amount = state.get("comparison_amount")
             elif words.isdigit() and int(words) <= 120:
                 context = "COLLECT_TENURE"
         e = self.entity_extractor.extract(terms, context.lower())
         updates = {k: v for k, v in dict(pan=e.pan, monthly_income=e.income, loan_amount=e.amount,
                                          tenure_months=e.tenure_months).items() if v is not None}
+        if selected_quote_amount is not None:
+            updates["loan_amount"] = selected_quote_amount
         updates.update(details)
         if plan and stage == "CONSULTATION" and plan.purpose:
             updates.setdefault("purpose", plan.purpose)
@@ -596,14 +609,19 @@ class ChatAgent:
                         return respond(" ".join(check["reasons"]))
                 intro = self.master_agent.sales_agent.comparison_intro(
                     state.get("purpose") or state.get("sales_focus"))
-                comparison = intro + "\n".join(self._quote(amount, n, income) for n in choices)
+                cards = [self.repayment_card(amount, n) for n in choices]
+                comparison = intro + "\n".join(self._describe_quote(card, income) for card in cards)
                 if stage == "CONSULTATION":
-                    state.setdefault("loan_amount", amount)
+                    if not words.startswith("what if"):
+                        state.setdefault("loan_amount", amount)
+                        if income:
+                            state.setdefault("monthly_income", income)
                     state["comparison_months"] = choices
-                    if income:
-                        state.setdefault("monthly_income", income)
-                    return respond(comparison + "\n" + self._fees(amount) + " Which terms would you like to use?")
-                return respond(comparison + " Your application terms are unchanged.")
+                    state["comparison_amount"] = amount
+                    prompt = (" Say ‘first one’ to use this quote, or give the amount and tenure you prefer."
+                              if len(choices) == 1 else " Which terms would you like to use?")
+                    return dict(respond(comparison + "\n" + self._fees(amount) + prompt), repayment_cards=cards)
+                return dict(respond(comparison + " Your application terms are unchanged."), repayment_cards=cards)
             if stage == "CONSULTATION" and "afford" in words and income:
                 state.setdefault("monthly_income", income)
                 return respond("I can compare repayments against your stated income. How much would you like to borrow?")
@@ -698,6 +716,7 @@ class ChatAgent:
             state.update(updates)
             state.pop("editing", None)
             state.pop("human_confirmed", None)
+        state.pop("comparison_amount", None)
         if (stage == "CONSULTATION" and state.get("journey") != "preset"
                 and (not applying or not state.get("tenure_months") or not state.get("loan_amount"))):
             amount = state.get("loan_amount")
