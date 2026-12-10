@@ -39,15 +39,20 @@ async def apply_loan(request: LoanRequest):
     payload = dict(result["result"], application_id=result["application_id"])
 
     if payload.get("status") == "HOLD":
+        payload["sample_slip_url"] = result.get("sample_slip_url")
+        payload["salary_slip_upload_url"] = f"/api/applications/{result['application_id']}/salary-slip"
         return APIResponse(status="PENDING", stage=stage, data=payload, error=None)
 
     if stage == "SANCTION":
         return APIResponse(status="SUCCESS", stage=stage, data=payload, error=None)
 
+    counter_offer = result.get("counter_offer")
+    if counter_offer:
+        payload["counter_offer"] = counter_offer
     return APIResponse(
         status="FAILURE",
         stage=stage,
-        data=None,
+        data=payload if counter_offer else None,
         error=APIError(
             code=payload.get("status", "UNKNOWN_ERROR"),
             message=payload.get("reason", "Request could not be processed"),

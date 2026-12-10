@@ -124,3 +124,16 @@ def test_apply_loan_invalid_amount():
     assert data["status"] == "FAILURE"
     assert data["stage"] == "SALES"
     assert data["error"]["code"] == "REJECT"
+
+
+def test_apply_loan_returns_the_counter_offer_with_the_decline():
+    response = client.post("/api/apply-loan", json={
+        "phone": "0000000001", "address": "11 Demo Lane", "pan": "ABCDE1234F",
+        "loan_amount": 500000, "tenure_months": 24, "monthly_income": 60000,
+    })
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["status"] == "FAILURE" and body["error"]["code"] == "REJECT"
+    assert body["data"]["reason_code"] == "ABOVE_MAXIMUM"
+    assert body["data"]["counter_offer"]["loan_amount"] == 400000

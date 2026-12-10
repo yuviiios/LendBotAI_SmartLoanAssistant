@@ -26,11 +26,14 @@ def test_upload_resumes_once_and_returns_a_pdf():
            "tenure_months": 24, "request_id": str(uuid4())}
     first = client.post("/api/apply-loan", json=req).json()["data"]
     url = f"/api/applications/{first['application_id']}"
+    assert first["sample_slip_url"] == "/api/mock/slips/C001.pdf"
+    assert first["salary_slip_upload_url"] == url + "/salary-slip"
     assert client.post("/api/apply-loan", json=req).json()["data"] == first
     assert client.get(url + "/letter").status_code == 404
     for customer, status in [("C002", 422), ("C001", 200), ("C001", 200)]:
-        slip = client.get(f"/api/mock/slips/{customer}.pdf").content
-        response = client.post(url + "/salary-slip", files={"file": ("slip.pdf", slip, "application/pdf")})
+        sample_url = first["sample_slip_url"] if customer == "C001" else f"/api/mock/slips/{customer}.pdf"
+        slip = client.get(sample_url).content
+        response = client.post(first["salary_slip_upload_url"], files={"file": ("slip.pdf", slip, "application/pdf")})
         assert response.status_code == status
         if status == 200:
             approval = response.json()["result"]

@@ -8,7 +8,7 @@ class APIError(BaseModel):
 
 
 class APIResponse(BaseModel):
-    status: str  # SUCCESS or FAILURE
+    status: str  # SUCCESS, PENDING, or FAILURE
     stage: Optional[str] = None
     data: Optional[Any] = None
     error: Optional[APIError] = None

@@ -4,6 +4,7 @@ load_dotenv()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import SQLAlchemyError
 
 
 from app.api.loan_routes import router as loan_router
@@ -12,6 +13,7 @@ from app.api.chat_routes import router as chat_router
 from app.api.document_routes import router as document_router
 from app.api.mock_routes import router as mock_router
 from app.dependencies import get_llm_service
+from app.services.applications import database
 
 app = FastAPI(title="Loan Processing System")
 
@@ -51,8 +53,11 @@ app.include_router(loan_router, prefix="/api")
 app.include_router(chat_router, prefix="/api")
 
 
-# Render pings this to confirm the app is alive.
-# Without it Render assumes the app is down and keeps restarting it.
 @app.get("/health")
 def health():
-    return {"status": "ok", "llm": get_llm_service().diagnostics()}
+    try:
+        with database().connect() as conn:
+            conn.exec_driver_sql("SELECT 1")
+    except SQLAlchemyError:
+        return JSONResponse({"status": "unavailable", "database": "unavailable"}, status_code=503)
+    return {"status": "ok", "database": "ok", "llm": get_llm_service().diagnostics()}
