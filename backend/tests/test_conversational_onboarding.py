@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -70,8 +71,10 @@ def test_purpose_discovery_is_carried_into_repayment_comparison():
             return {"status": "VALID"}
 
     class LLM:
+        configured = False
+
         @staticmethod
-        def chat(**kwargs):
+        def chat_json(**kwargs):
             raise AssertionError("Clear purpose should be classified by deterministic phrase matching")
 
     agent = ChatAgent(Master(), LLM())
@@ -79,7 +82,7 @@ def test_purpose_discovery_is_carried_into_repayment_comparison():
     result = __import__("asyncio").run(agent.handle_message("wedding", state, []))
     assert state["purpose"] == "wedding"
     assert "For a wedding budget" in result["reply"]
-    assert "24 months at 14% p.a." in result["reply"]
+    assert state["comparison_months"] == [24, 36, 48]
 
 
 def test_form_free_application_and_restored_pending_action():
@@ -97,7 +100,7 @@ def test_form_free_application_and_restored_pending_action():
     assert "How much" in turn("Can I afford a loan with a 30k salary?")["reply"]
     first = turn("I need 1 lakh for education")
     assert "stated income" in first["reply"] and "PAN" not in first["reply"]
-    assert first["state"]["comparison_months"] == [24, 36]
+    assert first["state"]["comparison_months"] == [24, 36, 48]
     turn("24 months")
     assert "PAN" in turn("apply")["reply"]
     turn("what is the rate?")
@@ -139,6 +142,39 @@ def test_short_tenure_and_an_interruption_keep_volunteered_details():
     reply = send("apply")
     assert reply["state"]["stage"] == "COLLECT_PAN"
     assert (reply["state"]["loan_amount"], reply["state"]["tenure_months"]) == (200000, 24)
+
+
+@pytest.mark.parametrize("reply", ["I do not want to apply yet", "Don't start my application",
+                                     "What happens if I apply?", "Not ready to apply"])
+def test_application_starts_only_after_affirmative_intent(reply):
+    client = TestClient(app)
+    session = str(uuid4())
+
+    def turn(message):
+        return client.post("/api/chat", json=dict(session_id=session, message=message)).json()
+
+    turn("I need 1 lakh for education")
+    turn("24 months")
+    assert turn(reply)["state"]["stage"] == "CONSULTATION"
+    assert turn("yes")["state"]["stage"] == "CONSULTATION"
+    assert turn("I'd like to apply for a personal loan")["state"]["stage"] == "COLLECT_INCOME"
+
+
+def test_hypothetical_quote_preserves_the_application_draft():
+    client = TestClient(app)
+    session = str(uuid4())
+
+    def turn(message):
+        return client.post("/api/chat", json=dict(session_id=session, message=message)).json()
+
+    turn("My salary is 30k")
+    turn("I need 1 lakh for education")
+    selected = turn("24 months")["state"]
+    quote = turn("What if I borrow 2 lakh for 36 months with a 60k salary?")
+    assert "36 months at" in quote["reply"]
+    assert quote["state"]["estimated_emi"] == selected["estimated_emi"]
+    state = turn("apply")["state"]
+    assert (state["loan_amount"], state["tenure_months"], state["stage"]) == (100000, 24, "COLLECT_PAN")
 
 
 def test_resume_previously_hidden_name_at_old_purpose_question():

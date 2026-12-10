@@ -44,6 +44,11 @@ DRAFT_FIELDS.update(PROMPTS)
 REQUIRED_PERSONAL_FIELDS = {key: spec for key, spec in DRAFT_FIELDS.items() if key != "purpose"}
 EDIT_PROMPT = "What would you like to change — PAN, income, loan amount, or tenure?"
 CONFIRM = re.compile(r"(yes|yep|yeah|haan|ok|okay|sure|confirm(?: application)?|proceed)( please)?[.!]?", re.I)
+APPLY = re.compile(
+    r"(?:please |i (?:want|would like|am ready) to |i[’']d like to |let[’']s )?"
+    r"(?:apply(?: for (?:a |the |this )?(?:personal )?loan)?|start (?:my |an? |the |this )?application)"
+    r"(?: now)?(?: please)?",
+)
 
 
 CANCEL = re.compile(
@@ -63,6 +68,7 @@ class ChatState(ApplicantSlots, total=False):
     annual_rate: float
     estimated_emi: float
     comparison_months: list[int]
+    awaiting_application_intent: bool
     human_confirmed: bool
     submission_key: str
     application_id: str
@@ -114,7 +120,7 @@ class ChatAgent:
                 return answers[answer.topic]
         except Exception as exc:
             logger.info("llm_fallback", workflow="question_topic", error_type=type(exc).__name__)
-        return "I can explain interest rates, fees, EMI or prepayment. Which would help?"
+        return "I can help with personal-loan options, including interest rates, fees, EMI and prepayment. Which would help?"
 
     async def handle_message(
         self, message: str, state: ChatState, history: List[Dict] = None
@@ -238,7 +244,8 @@ class ChatAgent:
             purpose_reply = stage == "CONSULTATION" and state.get("discovery_asked") and bool(message.strip())
             lending_request = bool(re.search(r"\b(?:loan|borrow|emi|repay|college|education|tuition)\b", message, re.I))
             pending_detail = stage in {step for step, _ in PROMPTS.values()} or bool(state.get("editing"))
-            control = message.strip().lower() in ("apply", "start application", "sup", "resume", "first one", "second one", "sample customers")
+            words = message.strip().lower().rstrip(".!")
+            control = APPLY.fullmatch(words) or words in ("sup", "resume", "first one", "second one", "sample customers")
             plan = None
             # Only interpret conversational language. Controls and identity intake use the original input.
             if (self.llm_service.configured is True and stage in ("CONSULTATION", "HUMAN_REVIEW")
@@ -490,6 +497,7 @@ class ChatAgent:
             return {"reply": reply, "state": state}
 
         stage = state["stage"]
+        awaiting_application_intent = state.pop("awaiting_application_intent", False)
         pending = state.get("editing")
         context = DRAFT_FIELDS[pending][0] if pending in DRAFT_FIELDS else stage
         words = message.strip().lower().rstrip(".!")
@@ -563,9 +571,9 @@ class ChatAgent:
             return respond("I heard two values for the same field. Which one should I use?")
         if "monthly_income" in updates and not 0 < updates["monthly_income"] <= 1e10:
             return respond("Please supply a positive monthly income up to ₹10 billion.")
-        applying = bool(re.search(r"\b(?:apply|start (?:my |an? )?application)\b", words)) and not question
+        applying = bool(APPLY.fullmatch(words))
         wants_help = words in ("help me decide", "lower monthly emi", "shorter repayment period")
-        if words in ("yes", "proceed") and stage == "CONSULTATION" and state.get("loan_amount"):
+        if words in ("yes", "proceed") and stage == "CONSULTATION" and awaiting_application_intent:
             applying = True
         if plan and not (updates or applying or pending or field or wants_help or budget):
             if plan.intent == "greeting":
@@ -590,17 +598,14 @@ class ChatAgent:
                     state.get("purpose") or state.get("sales_focus"))
                 comparison = intro + "\n".join(self._quote(amount, n, income) for n in choices)
                 if stage == "CONSULTATION":
-                    state.update(loan_amount=amount, comparison_months=choices)
+                    state.setdefault("loan_amount", amount)
+                    state["comparison_months"] = choices
                     if income:
-                        state["monthly_income"] = income
-                    if e.tenure_months:
-                        state["tenure_months"] = e.tenure_months
-                    if state.get("tenure_months"):
-                        self._update_estimate(state)
-                    return respond(comparison + "\n" + self._fees(amount) + " Say “apply” when you’re ready to continue.")
+                        state.setdefault("monthly_income", income)
+                    return respond(comparison + "\n" + self._fees(amount) + " Which terms would you like to use?")
                 return respond(comparison + " Your application terms are unchanged.")
             if stage == "CONSULTATION" and "afford" in words and income:
-                state["monthly_income"] = income
+                state.setdefault("monthly_income", income)
                 return respond("I can compare repayments against your stated income. How much would you like to borrow?")
             return respond(self._answer_question(message, history) + (" " + DRAFT_FIELDS[pending][1] if pending in DRAFT_FIELDS else ""))
         if words == "apply" and state.get("consultation"):
@@ -733,11 +738,14 @@ class ChatAgent:
                     if state.get("monthly_income") and state["estimated_emi"] >= state["monthly_income"]:
                         return respond(self._quote(amount, months, state["monthly_income"]) +
                                        " Would you like to compare a smaller amount or a longer term?")
+                    state["awaiting_application_intent"] = True
                     return respond(f"I’ve selected {months} months at ₹{state['estimated_emi']:,.2f} per month. "
                                    "Shall I check which offer you qualify for?")
             state["comparison_months"] = choices
             pitch = self.master_agent.sales_agent.comparison_intro(state.get("purpose") or state.get("sales_focus"))
-            return respond(pitch + self._fees(amount) +
+            guidance = ("Compare each estimated EMI against your stated income. " if state.get("monthly_income")
+                        else "Compare the estimated EMI for each repayment term. ")
+            return respond(pitch + guidance + self._fees(amount) +
                            " Would you prefer a lower monthly EMI or a shorter repayment period?")
         if state.get("loan_amount") and state.get("tenure_months"):
             self._update_estimate(state)
