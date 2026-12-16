@@ -515,6 +515,15 @@ class ChatAgent:
         pending = state.get("editing")
         context = DRAFT_FIELDS[pending][0] if pending in DRAFT_FIELDS else stage
         words = message.strip().lower().rstrip(".!")
+        if stage == "CONSULTATION" and re.search(r"\bcar\b", words):
+            state["purpose"] = "car"
+        if (stage == "CONSULTATION" and not pending and not state.get("loan_amount")
+                and re.fullmatch(r"(?:₹|rs\.?\s*)?\s*\d+(?:k|l)?", words)):
+            possible = self.entity_extractor.extract(message).amount
+            minimum = self.master_agent.sales_agent.supported_products["personal_loan"]["min_amount"]
+            if possible is not None and possible < minimum:
+                return respond(f"Do you mean a loan amount of ₹{possible:,.0f}, your monthly income, or your EMI budget? "
+                               f"Our minimum loan amount is ₹{minimum:,.0f}.")
         field = ALIASES.get(re.sub(r"^(?:change|edit|update) (?:my |the )?", "", words))
         # A volunteered detail and a product question may share the same turn.
         split = re.split(r"(?:[.;,]\s*|\s+and\s+)(?=(?:what|how|can i|is there|do you)\b)",
@@ -545,6 +554,8 @@ class ChatAgent:
                 state["discovery_completed"] = True
         question = "?" in words or "compare" in words or words.startswith(("what if", "compare", "can i afford"))
         budget = re.search(r"(?:emi|monthly payment|monthly instalment)\s*(?:under|below|of|around|up to)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\b", words)
+        if not budget and stage == "CONSULTATION":
+            budget = re.search(r"(?:can pay|comfortable paying|budget(?: is| of)?)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\s*(?:per month|monthly)?\b", words)
         if stage == "CONSULTATION" and state.get("awaiting_budget") and not budget:
             budget = re.fullmatch(r"(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?", words)
         detail_slot = next((k for k, (step, _) in PROMPTS.items() if step == stage), None)
@@ -575,6 +586,8 @@ class ChatAgent:
         if selected_quote_amount is not None:
             updates["loan_amount"] = selected_quote_amount
         updates.update(details)
+        if stage == "CONSULTATION" and budget:
+            updates.pop("monthly_income", None)
         if plan and stage == "CONSULTATION" and plan.purpose:
             updates.setdefault("purpose", plan.purpose)
         if stage == "COLLECT_PAN" and not e.pan:
@@ -598,6 +611,12 @@ class ChatAgent:
                 intent = Intent.GREETING
             elif plan.intent == "question" and plan.topic:
                 return respond(self._answer_question(message, history, plan.topic))
+        if question and not updates and stage == "CONSULTATION" and not budget:
+            tenure = e.tenure_months
+            if tenure and state.get("loan_amount") and not comparison_tenures:
+                card = self.repayment_card(state["loan_amount"], tenure)
+                return dict(respond(self._describe_quote(card, state.get("monthly_income")) +
+                                    " Would you like to use this tenure?"), repayment_cards=[card])
         if question or (intent == Intent.ASK_QUESTION and not (field or updates or wants_help or budget)):
             amount = updates.get("loan_amount", state.get("loan_amount") or state.get("consultation", {}).get("loan_amount"))
             income = updates.get("monthly_income", state.get("monthly_income") or state.get("consultation", {}).get("monthly_income"))
@@ -689,7 +708,7 @@ class ChatAgent:
         if intent == Intent.FRUSTRATED and not updates:
             return respond("I understand this is frustrating. Your details are saved. How can I help?")
         if not updates and stage == "CONSULTATION" and intent == Intent.GREETING:
-            return respond(f"Welcome! How much would you like to borrow for your {state.get('campaign', 'personal loan')}? I can compare monthly repayments.")
+            return respond("Welcome! I can help you explore a personal loan, compare repayments, or check a demo offer. What would you like to borrow for?")
         if updates.keys() & {"loan_amount", "tenure_months"}:
             check = self.master_agent.validate_loan_params(updates.get("loan_amount", state.get("loan_amount", 100000)),
                                                           updates.get("tenure_months", state.get("tenure_months", 24)))
@@ -726,6 +745,8 @@ class ChatAgent:
                 and (not applying or not state.get("tenure_months") or not state.get("loan_amount"))):
             amount = state.get("loan_amount")
             if not amount:
+                if state.get("purpose") == "car":
+                    return respond("I can explore a personal loan for your car purchase. Are you financing the full price or part of it? How much would you like to borrow?")
                 if re.search(r"\b(?:buy|purchase|finance)\b.*\bcar\b", words) and "personal loan" not in words and not state.get("car_scope_asked"):
                     state["car_scope_asked"] = True
                     return respond("Would you like to cover the full purchase price or just part of it, such as the down payment?")
@@ -734,19 +755,19 @@ class ChatAgent:
                     return respond("Congratulations on the upcoming wedding! How much would you like to borrow? We can find a comfortable monthly repayment together.")
                 return respond("How much would you like to borrow? I can compare monthly repayments.")
             months = state.get("tenure_months")
+            rules = self.master_agent.sales_agent.supported_products["personal_loan"]
             choices = [months] if months else [24, 36, 48]
-            if not applying and (wants_help or state.get("awaiting_budget") or (budget and not months)):
+            if not applying and (wants_help or (state.get("awaiting_budget") and not updates.get("tenure_months")) or (budget and not months)):
                 ceiling = state.get("target_emi") or (state.get("monthly_income") or 0) / 2
                 if not ceiling:
                     state["awaiting_budget"] = True
                     return respond("What monthly EMI would you be comfortable paying, or what is your approximate monthly income?")
                 state.pop("awaiting_budget", None)
-                rules = self.master_agent.sales_agent.supported_products["personal_loan"]
                 shortest = next((n for n in range(rules["min_tenure"], rules["max_tenure"] + 1)
                                  if self.master_agent.credit_agent.calculate_emi(
                                      amount, rules["interest_rate"], n) <= ceiling), None)
                 if not months:
-                    state["comparison_months"] = sorted(set([*choices, shortest or rules["max_tenure"]]))
+                    state["comparison_months"] = sorted(set([shortest or rules["max_tenure"], min((shortest or rules["max_tenure"]) + 6, rules["max_tenure"]), rules["max_tenure"]]))
                 basis = "your EMI budget" if state.get("target_emi") else "half your stated income"
                 if shortest is None:
                     advice = f"Even the longest available term exceeds {basis} of ₹{ceiling:,.2f}."
@@ -757,14 +778,16 @@ class ChatAgent:
                 return dict(respond(f"{advice} {question}"), sales_advice=advice)
             state.pop("comparison_months", None)
             if months:
+                state.pop("awaiting_budget", None)
                 self._update_estimate(state)
                 if "tenure_months" in updates:
                     if state.get("monthly_income") and state["estimated_emi"] >= state["monthly_income"]:
                         return respond(self._quote(amount, months, state["monthly_income"]) +
                                        " Would you like to compare a smaller amount or a longer term?")
                     state["awaiting_application_intent"] = True
-                    return respond(f"I’ve selected {months} months at ₹{state['estimated_emi']:,.2f} per month. "
-                                   "Shall I check which offer you qualify for?")
+                    return dict(respond(f"I’ve selected {months} months at ₹{state['estimated_emi']:,.2f} per month. "
+                                        "Shall I check which offer you qualify for?"),
+                                repayment_cards=[self.repayment_card(amount, months)])
             state["comparison_months"] = choices
             pitch = self.master_agent.sales_agent.comparison_intro(state.get("purpose") or state.get("sales_focus"))
             guidance = ("Compare each estimated EMI against your stated income. " if state.get("monthly_income")

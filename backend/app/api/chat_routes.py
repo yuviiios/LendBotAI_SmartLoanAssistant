@@ -122,10 +122,6 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             history[-1]["content"] = content
             history.append({"role": "assistant", "content": result["reply"]})
             cards = result.get("repayment_cards")
-            if cards is None and draft.get("loan_amount") and draft.get("stage") == "CONSULTATION":
-                agent = get_chat_agent()
-                choices = [draft["tenure_months"]] if draft.get("tenure_months") else draft.get("comparison_months", [])
-                cards = [agent.repayment_card(draft["loan_amount"], months) for months in choices]
             cards = cards or []
             result["repayment_cards"] = cards
             facts = reply_facts(draft, decision, cards, result.pop("next_required_fields", []), result["reply"])
