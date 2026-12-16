@@ -137,3 +137,15 @@ def test_apply_loan_returns_the_counter_offer_with_the_decline():
     assert body["status"] == "FAILURE" and body["error"]["code"] == "REJECT"
     assert body["data"]["reason_code"] == "ABOVE_MAXIMUM"
     assert body["data"]["counter_offer"]["loan_amount"] == 400000
+
+
+
+def test_preapproved_application_flags_emi_above_declared_income():
+    response = TestClient(app).post("/api/apply-loan", json={
+        "pan": "ABCDE1234F", "phone": "0000000001", "address": "11 Demo Lane",
+        "loan_amount": 200000, "tenure_months": 6, "monthly_income": 1,
+    })
+    result = response.json()["data"]
+    assert result["status"] == "SANCTIONED"
+    assert result["approved_emi"] == 34707.60
+    assert "stated monthly income" in result["affordability_warning"]

@@ -1,5 +1,6 @@
 from typing import Dict, Any, Literal
 import re
+from math import floor
 from pydantic import BaseModel, Field
 from app.core.logger import StructuredLogger
 
@@ -67,6 +68,24 @@ class SalesAgent:
         if not self.match_product(amount, months):
             return None
         rate = credit["annual_rate"]
+        if reason == "EMI_TOO_HIGH":
+            salary_ceiling = credit.get("salary_ceiling")
+            if salary_ceiling is None:
+                return None
+            rules = self.supported_products["personal_loan"]
+            while months < rules["max_tenure"] and calculate_emi(amount, rate, months) > salary_ceiling:
+                months += 1
+            if calculate_emi(amount, rate, months) > salary_ceiling:
+                low, high = rules["min_amount"], floor(amount)
+                while low <= high:
+                    middle = (low + high) // 2
+                    if calculate_emi(middle, rate, months) <= salary_ceiling:
+                        low = middle + 1
+                    else:
+                        high = middle - 1
+                amount = high
+                if not self.match_product(amount, months):
+                    return None
         emi = calculate_emi(amount, rate, months)
         condition = ("A salary slip is required, and the EMI must fit within half your verified monthly salary."
                      if amount > limit else "This amount is within your pre-approved limit.")

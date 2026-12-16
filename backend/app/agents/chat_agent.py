@@ -395,6 +395,11 @@ class ChatAgent:
                     return {"reply": "Please specify one amount and one whole-month tenure.", "state": state}
                 if check["status"] != "VALID" or amount > offer["loan_amount"]:
                     return {"reply": f"Please choose a supported amount up to ₹{offer['loan_amount']:,.0f} and a tenure from 6 to 60 months.", "state": state}
+                salary_ceiling = credit.get("salary_ceiling")
+                if salary_ceiling is not None:
+                    emi = self.master_agent.credit_agent.calculate_emi(amount, credit["annual_rate"], months)
+                    if emi > salary_ceiling:
+                        return {"reply": "The EMI is still above half your verified salary. Try a smaller amount or longer term.", "state": state}
             if words == "use pre-approved limit":
                 amount = min(limit, amount)
                 if self.master_agent.validate_loan_params(amount, months)["status"] != "VALID":

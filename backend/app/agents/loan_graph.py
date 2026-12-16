@@ -66,13 +66,21 @@ def compile_workflow(master):
             "annual_rate", "preapproved_limit") if key in decision}
         if "verified_salary" in s:
             check["salary_ceiling"] = s["verified_salary"] / 2
+        if "salary_ceiling" in check:
+            decision = dict(decision, salary_ceiling=check["salary_ceiling"])
         return {"trace": ["CREDIT"], "stage": "CREDIT", "result": decision,
                 "checks": [check]}
 
     def sanction(s):
         customer = find_customer(s["pan"])
-        result = master.consult_sanction(dict(s["result"], application_id=s["application_id"],
+        credit = s["result"]
+        result = master.consult_sanction(dict(credit, application_id=s["application_id"],
                                              customer_name=customer.name))
+        if credit["status"] == "AUTO_APPROVE" and credit["emi"] >= s["monthly_income"]:
+            result["affordability_warning"] = (
+                "The monthly EMI meets or exceeds your stated monthly income. "
+                "Consider a smaller amount or a longer term before borrowing."
+            )
         return {"trace": ["SANCTION"], "stage": "SANCTION", "result": result}
 
     def revise(s):

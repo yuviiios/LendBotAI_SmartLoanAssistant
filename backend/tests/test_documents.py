@@ -56,5 +56,7 @@ def test_unaffordable_verified_salary_issues_no_letter():
     assert decision["trace"][-3:] == ["SALARY_VERIFIED", "CREDIT", "SALES_REVIEW"]
     offer = decision["counter_offer"]
     assert offer["loan_amount"] == 75000 and not offer["requires_slip"]
+    assert offer["tenure_months"] == 14
+    assert offer["emi"] <= 6000
     assert "75,000" in offer["summary"]
     assert client.get(url + "/letter").status_code == 404

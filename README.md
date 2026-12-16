@@ -64,8 +64,8 @@ Transcripts mask PAN and contact details. Private database inputs still contain 
 | --- | --- |
 | Score below 700/900 | Decline; do not propose another amount |
 | Amount above 2× the limit | Decline the submitted terms and offer up to twice the verified limit, subject to product bounds |
-| Amount within the pre-approved limit | Approve |
-| Amount above the limit and up to 2× the limit | Request a sample payslip. Approve if EMI is at most 50% of verified salary. Otherwise decline these terms and offer a smaller request within the limit if supported. |
+| Amount within the pre-approved limit | Approve and flag any EMI that meets or exceeds declared income. |
+| Amount above the limit and up to 2× the limit | Request a sample payslip. Approve if EMI is at most 50% of verified salary. Otherwise decline these terms and offer revised terms within the pre-approved limit and verified EMI ceiling if supported. |
 
 ## Run locally
 

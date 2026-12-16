@@ -431,6 +431,7 @@ function App() {
                   </label>
                 </section>
               )}
+              {view.affordabilityWarning && <p role="status">{view.affordabilityWarning}</p>}
               {sanctionUrl && (
                 <section className="action-card approval">
                   <span className="small-label">APPROVED</span>

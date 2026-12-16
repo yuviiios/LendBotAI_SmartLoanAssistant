@@ -38,6 +38,7 @@ export function applicationView(state = {}, decision = {}, previous = {}, progre
     closed,
     declined,
     approved,
+    affordabilityWarning: result.affordability_warning,
     status: progress?.status || (closed
       ? "Closed"
       : state.stage === "COUNTER_OFFER" ? "Revised offer available" : declined

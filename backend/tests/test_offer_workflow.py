@@ -73,3 +73,22 @@ async def test_graph_hands_excess_principal_back_to_sales():
     assert offer["loan_amount"] == 2 * decision["result"]["preapproved_limit"] == 400000
     assert offer["requires_slip"]
     assert offer["emi"] == master.credit_agent.calculate_emi(400000, 14, 36)
+
+
+
+@pytest.mark.parametrize("ceiling, offered_amount", [(30000, 200000), (1200, 51572), (100, None)])
+def test_salary_counter_offer_respects_verified_ceiling(ceiling, offered_amount):
+    master = get_master_agent()
+    calculate_emi = master.credit_agent.calculate_emi
+    credit = dict(reason_code="EMI_TOO_HIGH", score=700, preapproved_limit=200000,
+                  tenure=6, annual_rate=14, salary_ceiling=ceiling)
+    offer = master.sales_agent.counter_offer(credit, calculate_emi)
+    if offered_amount is None:
+        assert offer is None
+        return
+    assert offer["loan_amount"] == offered_amount
+    assert offer["emi"] <= ceiling
+    if offered_amount == 200000:
+        assert calculate_emi(offered_amount, 14, offer["tenure_months"] - 1) > ceiling
+    else:
+        assert calculate_emi(offered_amount + 1, 14, offer["tenure_months"]) > ceiling
