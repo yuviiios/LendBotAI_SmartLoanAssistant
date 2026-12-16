@@ -139,29 +139,9 @@ function App() {
       const decision = await readJson(response);
       if (!response.ok)
         throw new Error(decision.detail || "Upload failed. Please try again.");
-      const result = decision.result;
-      setView(applicationView({}, decision, view, {
-        stage: result.status === "SANCTIONED" ? 3 : 2,
-        status: result.status === "SANCTIONED" ? "Approved" : "Review outcome",
-      }));
-      setMessages((previous) => [
-        ...previous,
-        {
-          role: "bot",
-          text:
-            result.status === "SANCTIONED"
-              ? "Salary verified. Your loan is approved for ₹" +
-                result.terms.loan_amount.toLocaleString("en-IN") +
-                " over " +
-                result.terms.tenure_months +
-                " months. Monthly EMI: ₹" +
-                result.approved_emi.toLocaleString("en-IN") +
-                "."
-              : [result.reason, decision.counter_offer?.summary].filter(Boolean).join(" "),
-        },
-      ]);
-      setSanctionUrl(result.document?.download_url || null);
-      setPending(null);
+      const latest = await fetch(apiUrl + "/api/chat/" + sessionId, { credentials: "include" });
+      if (!latest.ok) throw new Error("The slip was received. Refresh to see the saved decision.");
+      restore(await readJson(latest));
     } catch (error) {
       setMessages((previous) => [
         ...previous,
@@ -254,6 +234,7 @@ function App() {
 
   function resetChat() {
     setAccessError("");
+    setInput("");
     setApiUrl(defaultApi);
     sessionStorage.removeItem("lendbot-view-" + sessionId);
     setView(applicationView());

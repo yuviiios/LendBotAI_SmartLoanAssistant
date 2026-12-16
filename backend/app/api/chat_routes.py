@@ -14,7 +14,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.logger import StructuredLogger
-from app.dependencies import get_chat_agent, get_session_store
+from app.dependencies import get_chat_agent, get_master_agent, get_session_store
 from app.services.applications import load_application
 from app.services.customer_directory import SimulationProfile, use_profile
 from app.services.session_store import TurnConflict
@@ -33,6 +33,20 @@ class ChatRequest(BaseModel):
 
 def resume_chat(row):
     state, history = row["state"], row["history"]
+    if application_id := state.get("application_id"):
+        application = load_application(application_id)
+        latest = application["decision"] if application else None
+        if latest and latest.get("slip_digest"):
+            latest = get_master_agent().salary_outcome(latest)
+            state["decision"] = latest
+            state["agents_consulted"] = latest.get("trace", [])
+            state["stage"] = ("COUNTER_OFFER" if latest.get("counter_offer") and not state.get("offer_declined")
+                              else "DONE")
+            if state.get("salary_outcome_application_id") != application_id:
+                history.append({"role": "assistant", "content": latest["salary_outcome_message"]})
+                state["salary_outcome_application_id"] = application_id
+        elif latest and latest["result"]["status"] == "CANCELLED":
+            state.update(stage="CANCELLED", decision=latest)
     if state.get("stage") == "COLLECT_PURPOSE":
         prompt = get_chat_agent().resume_optional_purpose(state)
         if prompt and history and history[-1]["role"] == "assistant":
@@ -181,20 +195,7 @@ def restore_chat(session_id: str):
     row = resume_chat(get_session_store().snapshot(session_id))
     state, history = row["state"], row["history"]
     decision = state.get("decision", {})
-    if state.get("application_id"):
-        application = load_application(state["application_id"])
-        if application and application["decision"]:
-            latest = application["decision"]
-            if latest != decision and latest.get("slip_digest"):
-                reply = ("Your salary was verified and the sanction letter is ready." if latest["stage"] == "SANCTION"
-                         else " ".join(filter(None, [latest["result"]["reason"], (latest.get("counter_offer") or {}).get("summary")])))
-                history = history + [{"role": "assistant", "content": reply}]
-            decision = latest
     view = public_state(state)
-    if decision:
-        view["decision"] = decision
-        if decision.get("result", {}).get("status") not in ("HOLD", "CANCELLED"):
-            view["stage"] = "COUNTER_OFFER" if decision.get("counter_offer") and not state.get("offer_declined") else "DONE"
     return {"history": safe_history(history, state), "state": view, "decision": decision,
             "progress": application_progress(state, decision), "revision": row["revision"]}
 

@@ -60,3 +60,27 @@ def test_unaffordable_verified_salary_issues_no_letter():
     assert offer["emi"] <= 6000
     assert "75,000" in offer["summary"]
     assert client.get(url + "/letter").status_code == 404
+
+
+
+def test_cancellation_wins_before_salary_decision_is_saved(monkeypatch):
+    from app.dependencies import get_master_agent
+    from app.services.applications import cancel_pending
+
+    client = TestClient(app)
+    data = client.post("/api/apply-loan", json={
+        "phone": "0000000001", "address": "11 Demo Lane", "pan": "ABCDE1234F",
+        "loan_amount": 300000, "monthly_income": 60000, "tenure_months": 24,
+    }).json()["data"]
+    master = get_master_agent()
+    run_application = master.run_application
+
+    async def cancel_then_resume(row, **evidence):
+        assert cancel_pending(row["id"])["result"]["status"] == "CANCELLED"
+        return await run_application(row, **evidence)
+
+    monkeypatch.setattr(master, "run_application", cancel_then_resume)
+    slip = client.get(data["sample_slip_url"]).content
+    response = client.post(data["salary_slip_upload_url"], files={"file": ("slip.pdf", slip)})
+    assert response.status_code == 409
+    assert client.get(f"/api/applications/{data['application_id']}/letter").status_code == 404

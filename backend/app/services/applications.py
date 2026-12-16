@@ -116,8 +116,12 @@ def release_salary_resume(row, digest):
 
 
 def cancel_pending(application_id):
-    row = load_application(application_id)
-    if row and row["decision"] and row["decision"]["result"]["status"] == "HOLD":
-        return save_decision(row, {"application_id": application_id, "stage": "CREDIT",
+    while row := load_application(application_id):
+        decision = row["decision"]
+        if not decision or decision["result"]["status"] != "HOLD":
+            return decision
+        decision = save_decision(row, {"application_id": application_id, "stage": "CREDIT",
                             "result": {"status": "CANCELLED", "reason": "Customer changed or cancelled the application."}})
-    return row["decision"] if row else None
+        if decision["result"]["status"] != "HOLD":
+            return decision
+    return None

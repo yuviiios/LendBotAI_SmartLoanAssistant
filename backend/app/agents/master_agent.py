@@ -1,6 +1,7 @@
 from app.agents.loan_graph import compile_workflow
 from app.services.access import principal
 from app.services.applications import open_application, save_decision
+from app.services.privacy import indian_currency_text
 from typing import Dict, Any
 from app.services.customer_directory import active_profile, find_customer, use_profile
 from app.core.logger import StructuredLogger
@@ -83,6 +84,27 @@ class MasterAgent:
             return row["decision"]
         return await self.run_application(row)
 
+    def salary_outcome(self, decision):
+        """Provide a canonical transcript message, including for legacy applications."""
+        if "salary_outcome_message" in decision:
+            return decision
+        result = decision["result"]
+        if result["status"] == "SANCTIONED":
+            terms = result["terms"]
+            message = (f"Salary verified. Your loan is approved for ₹{terms['loan_amount']:,.0f} "
+                       f"over {terms['tenure_months']} months. Monthly EMI: ₹{result['approved_emi']:,.2f}.")
+        else:
+            ceiling = next((check["salary_ceiling"] for check in reversed(decision.get("checks", []))
+                            if "salary_ceiling" in check), None)
+            result = dict(result, salary_ceiling=ceiling)
+            decision = dict(decision, result=result)
+            decision.pop("counter_offer", None)
+            offer = self.sales_agent.counter_offer(result, self.credit_agent.calculate_emi)
+            if offer:
+                decision["counter_offer"] = offer
+            message = " ".join(filter(None, [result.get("reason"), (offer or {}).get("summary")]))
+        return dict(decision, salary_outcome_message=indian_currency_text(message))
+
     async def run_application(self, row, **evidence):
         digest = evidence.pop("slip_digest", None)
         if digest:
@@ -102,5 +124,6 @@ class MasterAgent:
                 decision["sample_slip_url"] = f"/api/mock/slips/{customer.customer_id}.pdf"
         if digest:
             decision["slip_digest"] = digest
+            decision = self.salary_outcome(decision)
         pdf = self.sanction_agent.render_pdf(state["result"]) if state["stage"] == "SANCTION" else None
         return save_decision(row, decision, pdf)

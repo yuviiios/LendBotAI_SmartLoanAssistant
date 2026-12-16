@@ -10,13 +10,13 @@ async function say(page, message, reply) {
   if (process.env.RECORD_DEMO) await page.waitForTimeout(3500);
 }
 
-async function apply(page, {pan, amount, phone, address, expected}) {
+async function apply(page, {pan, amount, phone, address, expected, tenure = "24 months"}) {
   await page.goto("/?campaign=education");
   await say(page, "Hello", "education");
   await say(page, "I need " + amount + " for course fees", "Monthly EMI");
   await say(page, pan, "income");
   await say(page, "60000", "36 months");
-  await say(page, "24 months", "Application Summary");
+  await say(page, tenure, "Application Summary");
   await say(page, "yes", "phone");
   await say(page, phone, "street address");
   await say(page, address, expected);
@@ -215,4 +215,34 @@ test("a stale tab restores the latest chat and keeps the unsent message", async 
   await expect(staleTab.getByRole("complementary", {name: "Application overview"})).toContainText("36 months");
   await staleTab.getByPlaceholder("Type your message...").press("Enter");
   await expect(staleTab.locator(".message.bot").last()).toContainText("annual interest rate");
+});
+
+
+test("a rejected payslip restores the revised offer and keeps one outcome in history", async ({ page }) => {
+  await apply(page, {pan: "ABCDE1234F", amount: "300000", phone: "0000000001",
+    address: "11 Demo Lane", expected: "salary slip", tenure: "6 months"});
+  const sample = await page.getByRole("link", {name: "Download sample salary slip"}).getAttribute("href");
+  const slip = await page.request.get(sample);
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "payroll.pdf", mimeType: "application/pdf", buffer: await slip.body()
+  });
+  const outcome = page.locator(".message.bot").filter({hasText: "The EMI exceeds half of your verified monthly salary"});
+  await expect(outcome).toHaveCount(1);
+  await expect(page.getByRole("button", {name: "Review revised terms"})).toBeVisible();
+  await page.reload();
+  await expect(page.locator("#application-progress")).toContainText("Review outcome");
+  await expect(page.getByRole("link", {name: "Download sample salary slip"})).toHaveCount(0);
+  await say(page, "Why?", "within your existing offer");
+  await page.reload();
+  await expect(outcome).toHaveCount(1);
+});
+
+test("New Chat clears the previous unsent draft", async ({page}) => {
+  await page.goto("/");
+  await say(page, "Hello", "How much");
+  const input = page.getByPlaceholder("Type your message...");
+  await input.fill("An unfinished draft");
+  await page.getByRole("button", {name: "New Chat"}).click();
+  await expect(input).toHaveValue("");
+  await expect(input).toBeEnabled();
 });

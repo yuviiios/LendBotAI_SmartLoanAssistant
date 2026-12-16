@@ -72,7 +72,7 @@ async def submit_slip(application_id: UUID, file: UploadFile = File()):
         raise HTTPException(422, "Choose the original demo salary slip for this applicant.")
     digest = sha256(data).hexdigest()
     if decision.get("slip_digest") == digest:
-        return decision
+        return get_master_agent().salary_outcome(decision)
     if decision["result"]["status"] != "HOLD":
         if decision.get("resume_status") == "PROCESSING" and decision.get("resume_digest") == digest:
             raise HTTPException(409, "This salary slip is already being processed. Retry shortly.")
@@ -81,7 +81,7 @@ async def submit_slip(application_id: UUID, file: UploadFile = File()):
     if not claimed:
         decision = row["decision"]
         if decision.get("slip_digest") == digest:
-            return decision
+            return get_master_agent().salary_outcome(decision)
         if decision.get("resume_status") == "PROCESSING" and decision.get("resume_digest") == digest:
             raise HTTPException(409, "This salary slip is already being processed. Retry shortly.")
         raise HTTPException(409, "This application changed while the salary slip was being submitted.")
@@ -92,6 +92,8 @@ async def submit_slip(application_id: UUID, file: UploadFile = File()):
     except Exception:
         release_salary_resume(row, digest)
         raise
+    if result["result"]["status"] == "CANCELLED":
+        raise HTTPException(409, "This application was cancelled while the slip was being processed.")
     logger.info("salary_evidence_evaluated", result=result["result"]["status"],
                 elapsed_ms=round((perf_counter() - started) * 1000))
     return result
