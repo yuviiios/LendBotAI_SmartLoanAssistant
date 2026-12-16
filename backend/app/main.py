@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager, suppress
 import os
 from dotenv import load_dotenv
 load_dotenv()
@@ -14,8 +16,21 @@ from app.api.document_routes import router as document_router
 from app.api.mock_routes import router as mock_router
 from app.dependencies import get_llm_service
 from app.services.applications import database
+from app.services.maintenance import maintain_database
 
-app = FastAPI(title="Loan Processing System")
+@asynccontextmanager
+async def lifespan(app):
+    days = int(os.getenv("LENDBOT_RETENTION_DAYS", "30"))
+    maintenance = asyncio.create_task(maintain_database(days))
+    try:
+        yield
+    finally:
+        maintenance.cancel()
+        with suppress(asyncio.CancelledError):
+            await maintenance
+
+
+app = FastAPI(title="Loan Processing System", lifespan=lifespan)
 
 allowed_origin = os.getenv("ALLOWED_ORIGIN")
 allowed_origins = [allowed_origin] if allowed_origin else []

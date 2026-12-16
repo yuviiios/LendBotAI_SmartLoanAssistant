@@ -1,5 +1,6 @@
 import os
 import pytest
+import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 
@@ -168,3 +169,15 @@ def test_keyed_retry_and_intentional_repeat():
                        headers={"Idempotency-Key": key}).status_code == 400
     fresh = client.post("/api/apply-loan", json=dict(request, request_id=new_id))
     assert fresh.json()["data"]["application_id"] != response.json()["data"]["application_id"]
+
+
+@pytest.mark.parametrize("amount, status", [("NaN", 422), ("Infinity", 422), (1e308, 200)])
+def test_extreme_principals_are_handled_without_a_server_error(amount, status):
+    response = TestClient(app).post("/api/apply-loan", json={
+        "pan": "ABCDE1234F", "phone": "0000000001", "address": "11 Demo Lane",
+        "loan_amount": amount, "tenure_months": 24, "monthly_income": 60000,
+    })
+    assert response.status_code == status
+    if status == 200:
+        assert response.json()["stage"] == "SALES"
+        assert response.json()["status"] == "FAILURE"

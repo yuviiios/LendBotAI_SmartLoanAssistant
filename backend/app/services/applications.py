@@ -7,6 +7,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from sqlalchemy import Column, Float, LargeBinary, Integer, JSON, MetaData, String, Table, create_engine, select, update
+from app.services.migrations import migrate
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -16,6 +17,7 @@ applications = Table("loan_applications", metadata,
     Column("id", String(36), primary_key=True),
     Column("request_key", String(128), unique=True, nullable=False),
     Column("revision", Integer, nullable=False),
+    Column("updated_at", Float, nullable=False, server_default="0"),
     Column("inputs", JSON, nullable=False),
     Column("decision", JSON),
 )
@@ -48,6 +50,7 @@ def engine(url: str):
         elif db.dialect.name == "postgresql":
             conn.exec_driver_sql("SELECT pg_advisory_xact_lock(76120419)")
         metadata.create_all(conn)
+        migrate(conn)
     return db
 
 
@@ -89,7 +92,7 @@ def open_application(inputs, request_key):
     try:
         with database().begin() as conn:
             conn.execute(applications.insert().values(id=application_id, request_key=key,
-                         revision=0, inputs=inputs))
+                         revision=0, inputs=inputs, updated_at=time.time()))
     except IntegrityError:
         with database().connect() as conn:
             row = conn.execute(select(applications).where(applications.c.request_key == key)).mappings().one()
@@ -103,7 +106,7 @@ def save_decision(row, decision, pdf=None):
     with database().begin() as conn:
         changed = conn.execute(update(applications).where(applications.c.id == row["id"],
                      applications.c.revision == row["revision"]).values(
-                     decision=decision, revision=row["revision"] + 1))
+                     decision=decision, revision=row["revision"] + 1, updated_at=time.time()))
         if changed.rowcount and pdf is not None:
             conn.execute(letters.insert().values(id=row["id"], pdf=pdf))
     return load_application(row["id"])["decision"]
@@ -126,7 +129,7 @@ def claim_salary_resume(row, digest):
         changed = conn.execute(update(applications).where(
             applications.c.id == row["id"], applications.c.revision == row["revision"],
             applications.c.decision["result"]["status"].as_string() == "HOLD",
-        ).values(decision=claimed, revision=row["revision"] + 1))
+        ).values(decision=claimed, revision=row["revision"] + 1, updated_at=time.time()))
     if changed.rowcount:
         return load_application(row["id"]), True
     return load_application(row["id"]), False
@@ -143,7 +146,7 @@ def release_salary_resume(row, digest):
         conn.execute(update(applications).where(
             applications.c.id == row["id"], applications.c.revision == row["revision"],
             applications.c.decision["resume_digest"].as_string() == digest,
-        ).values(decision=decision, revision=row["revision"] + 1))
+        ).values(decision=decision, revision=row["revision"] + 1, updated_at=time.time()))
     return load_application(row["id"])
 
 

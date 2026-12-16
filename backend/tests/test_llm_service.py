@@ -195,3 +195,22 @@ def test_selected_tenure_reply_uses_verified_placeholders_instead_of_template_nu
         "That keeps your college costs predictable at [[EMI]] over [[TENURE]]. [[ACTION]]",
         {**facts, "next_required_action": "Shall I check which offer you qualify for?"},
     ) == "That keeps your college costs predictable at ₹51,266.44 per month over 36 months. Shall I check which offer you qualify for?"
+
+
+
+def test_unavailable_gemini_model_uses_deterministic_reply():
+    from google.genai import errors
+
+    service = LLMService(api_key="test-key", model="missing-model")
+
+    class Models:
+        def generate_content(self, **kwargs):
+            raise errors.ClientError(404, {"error": {"message": "Model not found"}})
+
+    service.client = SimpleNamespace(models=Models())
+    reply, status = service.generate_natural_reply(
+        user_message="confirm", recent_history=[], verified_facts={"stage": "HUMAN_REVIEW"},
+        fallback_reply="Confirm these terms.",
+    )
+    assert reply == "Confirm these terms."
+    assert status.startswith("fallback_error")

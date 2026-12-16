@@ -16,9 +16,11 @@ export default defineConfig({
   webServer: [
     { command: '"' + python + '" -m uvicorn app.main:app --host 127.0.0.1 --port 8019',
       cwd: "../backend", url: "http://127.0.0.1:8019/health", timeout: 90000,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
       env: { DATABASE_URL: "sqlite:///" + join(directory, "applications.db").replaceAll("\\", "/"),
         LEGACY_REDIS_URL: "", GEMINI_API_KEY: "", ALLOWED_ORIGIN: "http://127.0.0.1:5181" } },
-    { command: "npm run dev -- --host 127.0.0.1 --port 5181 --strictPort", url: "http://127.0.0.1:5181",
+    { command: "node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5181 --strictPort",
+      url: "http://127.0.0.1:5181", gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
       env: { VITE_API_URL: "http://127.0.0.1:8019" } }
   ]
 });

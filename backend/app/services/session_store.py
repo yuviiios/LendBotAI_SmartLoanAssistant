@@ -19,6 +19,7 @@ chats = Table("loan_chats", metadata,
     Column("id", String(128), primary_key=True), Column("state", JSON, nullable=False),
     Column("history", JSON, nullable=False), Column("revision", Integer, nullable=False),
     Column("owner", String(36)), Column("busy_until", Float, nullable=False),
+    Column("updated_at", Float, nullable=False, server_default="0"),
 )
 
 
@@ -58,7 +59,7 @@ class SessionStore:
         if "owner" not in row:
             try:
                 with database().begin() as conn:
-                    conn.execute(chats.insert().values(**row))
+                    conn.execute(chats.insert().values(**row, updated_at=time.time()))
             except IntegrityError:
                 row = self.snapshot(session_id)
         if expected_revision is not None and expected_revision != row["revision"]:
@@ -68,7 +69,7 @@ class SessionStore:
         with database().begin() as conn:
             changed = conn.execute(update(chats).where(chats.c.id == session_id,
                 chats.c.revision == row["revision"], chats.c.busy_until <= now).values(
-                owner=owner, busy_until=now + LEASE_SECONDS))
+                owner=owner, busy_until=now + LEASE_SECONDS, updated_at=now))
             if not changed.rowcount:
                 raise TurnConflict
         return row, owner
@@ -101,6 +102,6 @@ class SessionStore:
     def finish(self, session_id, owner, **values):
         with database().begin() as conn:
             changed = conn.execute(update(chats).where(chats.c.id == session_id,
-                chats.c.owner == owner).values(owner=None, busy_until=0, **values))
+                chats.c.owner == owner).values(owner=None, busy_until=0, updated_at=time.time(), **values))
             if not changed.rowcount:
                 raise TurnConflict
