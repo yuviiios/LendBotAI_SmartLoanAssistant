@@ -708,7 +708,9 @@ class ChatAgent:
         if intent == Intent.FRUSTRATED and not updates:
             return respond("I understand this is frustrating. Your details are saved. How can I help?")
         if not updates and stage == "CONSULTATION" and intent == Intent.GREETING:
-            return respond("Welcome! I can help you explore a personal loan, compare repayments, or check a demo offer. What would you like to borrow for?")
+            campaign = state.get("campaign")
+            context = f" for {campaign}" if campaign else ""
+            return respond(f"Welcome! I can help you explore a personal loan{context}, compare repayments, or check a demo offer. What would you like to borrow for? How much are you considering?")
         if updates.keys() & {"loan_amount", "tenure_months"}:
             check = self.master_agent.validate_loan_params(updates.get("loan_amount", state.get("loan_amount", 100000)),
                                                           updates.get("tenure_months", state.get("tenure_months", 24)))
@@ -792,8 +794,10 @@ class ChatAgent:
             pitch = self.master_agent.sales_agent.comparison_intro(state.get("purpose") or state.get("sales_focus"))
             guidance = ("Compare each estimated EMI against your stated income. " if state.get("monthly_income")
                         else "Compare the estimated EMI for each repayment term. ")
-            return respond(pitch + guidance + self._fees(amount) +
-                           " Would you prefer a lower monthly EMI or a shorter repayment period?")
+            cards = [self.repayment_card(amount, n) for n in choices]
+            return dict(respond(pitch + guidance + self._fees(amount) +
+                                " Would you prefer a lower monthly EMI or a shorter repayment period?"),
+                        repayment_cards=cards)
         if state.get("loan_amount") and state.get("tenure_months"):
             self._update_estimate(state)
         if applying and stage == "CONSULTATION":
