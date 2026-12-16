@@ -1,3 +1,4 @@
+from asyncio import run
 from time import perf_counter
 from app.core.logger import StructuredLogger
 from hashlib import sha256
@@ -58,13 +59,13 @@ def custom_slip(application_id: UUID):
 
 
 @router.post("/applications/{application_id}/salary-slip")
-async def submit_slip(application_id: UUID, file: UploadFile = File()):
+def submit_slip(application_id: UUID, file: UploadFile = File()):
     started = perf_counter()
     row = owned_application(application_id)
     if not row or not row["decision"]:
         raise HTTPException(404, "Application unavailable")
     decision = row["decision"]
-    data = await file.read(MAX_SLIP_BYTES + 1)
+    data = file.file.read(MAX_SLIP_BYTES + 1)
     if len(data) > MAX_SLIP_BYTES:
         raise HTTPException(413, "Choose a PDF smaller than 2 MB.")
     expected, salary = salary_evidence(row)
@@ -87,8 +88,8 @@ async def submit_slip(application_id: UUID, file: UploadFile = File()):
         raise HTTPException(409, "This application changed while the salary slip was being submitted.")
     previous_credit = decision["result"]
     try:
-        result = await get_master_agent().run_application(row, verified_salary=salary,
-            previous_credit=previous_credit, slip_digest=digest)
+        result = run(get_master_agent().run_application(row, verified_salary=salary,
+            previous_credit=previous_credit, slip_digest=digest))
     except Exception:
         release_salary_resume(row, digest)
         raise

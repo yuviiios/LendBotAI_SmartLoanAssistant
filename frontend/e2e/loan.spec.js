@@ -246,3 +246,17 @@ test("New Chat clears the previous unsent draft", async ({page}) => {
   await expect(input).toHaveValue("");
   await expect(input).toBeEnabled();
 });
+
+
+test("an interrupted chat request preserves the draft and can be retried", async ({page}) => {
+  await page.goto("/");
+  await say(page, "Hello", "How much");
+  await page.route("**/api/chat", route => route.abort("timedout"), {times: 1});
+  const input = page.getByPlaceholder("Type your message...");
+  await input.fill("I need 100000");
+  await input.press("Enter");
+  await expect(page.locator(".message.bot").last()).toContainText("Please try again");
+  await expect(input).toHaveValue("I need 100000");
+  await input.press("Enter");
+  await expect(page.locator(".message.bot").last()).toContainText("Monthly EMI");
+});

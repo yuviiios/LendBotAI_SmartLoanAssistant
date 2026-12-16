@@ -1,5 +1,6 @@
+from asyncio import run
 from uuid import UUID
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app.schemas.api_response import APIResponse, APIError
@@ -20,18 +21,21 @@ class LoanRequest(BaseModel):
 
 
 @router.post("/apply-loan", response_model=APIResponse)
-async def apply_loan(request: LoanRequest):
+def apply_loan(request: LoanRequest, idempotency_key: UUID | None = Header(default=None)):
+    if idempotency_key and request.request_id and idempotency_key != request.request_id:
+        raise HTTPException(400, "The Idempotency-Key header and request_id must agree.")
+    key = idempotency_key or request.request_id
     master_agent = get_master_agent()
 
     try:
-        result = await master_agent.process_loan_application(
-            request_key=str(request.request_id) if request.request_id else None,
+        result = run(master_agent.process_loan_application(
+            request_key=str(key) if key else None, deduplicate_legacy=True,
             phone=request.phone, address=request.address,
             pan=request.pan,
             loan_amount=request.loan_amount,
             tenure_months=request.tenure_months,
             monthly_income=request.monthly_income,
-        )
+        ))
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 

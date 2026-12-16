@@ -67,6 +67,10 @@ Transcripts mask PAN and contact details. Private database inputs still contain 
 | Amount within the pre-approved limit | Approve and flag any EMI that meets or exceeds declared income. |
 | Amount above the limit and up to 2× the limit | Request a sample payslip. Approve if EMI is at most 50% of verified salary. Otherwise decline these terms and offer revised terms within the pre-approved limit and verified EMI ceiling if supported. |
 
+### Direct API retries
+
+Keep the browser ownership cookie across calls. Establish it first with `GET /api/chat/{session_id}` using a new session ID if the client has no cookie. For `POST /api/apply-loan`, generate one UUID per intended application and reuse it across retries as the `Idempotency-Key` header or the JSON `request_id`. A fresh UUID submits a separate application. For older clients without a key, the API reuses an identical submission from the same browser for five minutes.
+
 ## Run locally
 
 Use Python 3.11 and Node.js 22. Run these commands in **two PowerShell terminals**, starting at the repository root.

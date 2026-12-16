@@ -149,3 +149,22 @@ def test_preapproved_application_flags_emi_above_declared_income():
     assert result["status"] == "SANCTIONED"
     assert result["approved_emi"] == 34707.60
     assert "stated monthly income" in result["affordability_warning"]
+
+
+
+def test_keyed_retry_and_intentional_repeat():
+    from uuid import uuid4
+
+    client = TestClient(app)
+    request = {"pan": "ABCDE1234F", "phone": "0000000001", "address": "11 Demo Lane",
+               "loan_amount": 100000, "tenure_months": 24, "monthly_income": 60000}
+    key = str(uuid4())
+    response = client.post("/api/apply-loan", json=request, headers={"Idempotency-Key": key})
+    assert response.json()["status"] == "SUCCESS"
+    assert client.post("/api/apply-loan", json=dict(request, request_id=key)).json() == response.json()
+    assert client.post("/api/apply-loan", json=dict(request, request_id=key, loan_amount=90000)).status_code == 409
+    new_id = str(uuid4())
+    assert client.post("/api/apply-loan", json=dict(request, request_id=new_id),
+                       headers={"Idempotency-Key": key}).status_code == 400
+    fresh = client.post("/api/apply-loan", json=dict(request, request_id=new_id))
+    assert fresh.json()["data"]["application_id"] != response.json()["data"]["application_id"]

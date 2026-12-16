@@ -2,11 +2,15 @@
 import json
 import os
 import time
+from contextlib import contextmanager
+from threading import Event, Thread
 from uuid import uuid4
 
 import redis
 from sqlalchemy import Column, Float, Integer, JSON, String, Table, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from app.core.logger import StructuredLogger
 
 from app.services.access import principal, check_owner
 from app.services.applications import database, metadata
@@ -16,6 +20,11 @@ chats = Table("loan_chats", metadata,
     Column("history", JSON, nullable=False), Column("revision", Integer, nullable=False),
     Column("owner", String(36)), Column("busy_until", Float, nullable=False),
 )
+
+
+LEASE_SECONDS = 60
+RENEW_SECONDS = 15
+logger = StructuredLogger("SessionStore")
 
 
 class TurnConflict(Exception):
@@ -59,10 +68,35 @@ class SessionStore:
         with database().begin() as conn:
             changed = conn.execute(update(chats).where(chats.c.id == session_id,
                 chats.c.revision == row["revision"], chats.c.busy_until <= now).values(
-                owner=owner, busy_until=now+60))
+                owner=owner, busy_until=now + LEASE_SECONDS))
             if not changed.rowcount:
                 raise TurnConflict
         return row, owner
+
+    def renew(self, session_id, owner):
+        now = time.time()
+        with database().begin() as conn:
+            changed = conn.execute(update(chats).where(chats.c.id == session_id,
+                chats.c.owner == owner, chats.c.busy_until > now).values(busy_until=now + LEASE_SECONDS))
+            return bool(changed.rowcount)
+
+    @contextmanager
+    def keep_alive(self, session_id, owner):
+        completed = Event()
+
+        def heartbeat():
+            while not completed.wait(RENEW_SECONDS):
+                try:
+                    if not self.renew(session_id, owner):
+                        return
+                except SQLAlchemyError as exc:
+                    logger.info("chat_lease_renewal_failed", error_type=type(exc).__name__)
+
+        Thread(target=heartbeat, daemon=True).start()
+        try:
+            yield
+        finally:
+            completed.set()
 
     def finish(self, session_id, owner, **values):
         with database().begin() as conn:

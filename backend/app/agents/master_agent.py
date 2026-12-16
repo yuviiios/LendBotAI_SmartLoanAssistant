@@ -1,6 +1,6 @@
 from app.agents.loan_graph import compile_workflow
 from app.services.access import principal
-from app.services.applications import open_application, save_decision
+from app.services.applications import open_application, recent_request_key, save_decision
 from app.services.privacy import indian_currency_text
 from typing import Dict, Any
 from app.services.customer_directory import active_profile, find_customer, use_profile
@@ -70,6 +70,7 @@ class MasterAgent:
         monthly_income: float,
         is_preapproved: bool = False,
         request_key: str | None = None,
+        deduplicate_legacy: bool = False,
         phone: str = "", address: str = "", purpose: str | None = None,
     ) -> Dict[str, Any]:
 
@@ -79,9 +80,11 @@ class MasterAgent:
             inputs["purpose"] = purpose
         if profile := active_profile.get():
             inputs["profile"] = profile.model_dump()
+        if request_key is None and deduplicate_legacy:
+            request_key = recent_request_key(inputs)
         row = open_application(inputs, request_key)
-        if row["decision"]:
-            return row["decision"]
+        if decision := row["decision"]:
+            return self.salary_outcome(decision) if decision.get("slip_digest") else decision
         return await self.run_application(row)
 
     def salary_outcome(self, decision):

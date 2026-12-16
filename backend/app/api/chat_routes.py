@@ -12,6 +12,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.logger import StructuredLogger
 from app.dependencies import get_chat_agent, get_master_agent, get_session_store
@@ -70,21 +71,21 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
     owner = None
     try:
         row, owner = sessions.begin(req.session_id, req.revision)
-        resume_chat(row)
-        state = row["state"]
-        before_terms = tuple(state.get(key) for key in ("loan_amount", "tenure_months", "monthly_income"))
-        previous_application_id = state.get("application_id")
-        if req.campaign and row["revision"] == 0:
-            state["campaign"] = req.campaign
-        # Replaying a confirmed turn after a crash reopens the same application.
-        state.setdefault("submission_key", str(uuid5(NAMESPACE_URL, f"{req.session_id}/{row['revision']}")))
-        private_reply = state.get("stage") in ("COLLECT_PHONE", "COLLECT_ADDRESS", "COLLECT_NAME",
-                                               "DRAFT_PHONE", "DRAFT_ADDRESS")
-        private_label = any(match.lastgroup in ("name", "address", "phone") for match in LABEL.finditer(req.message))
-        content = ("[applicant details supplied]" if (private_reply and not state.get("confirm_crm")) or private_label or
-                   state.get("editing") in ("name", "phone", "address") else redact(req.message, state, show_pan=True))
-        history = safe_history(row["history"], state) + [{"role": "user", "content": content}]
-        try:
+        with sessions.keep_alive(req.session_id, owner):
+            resume_chat(row)
+            state = row["state"]
+            before_terms = tuple(state.get(key) for key in ("loan_amount", "tenure_months", "monthly_income"))
+            previous_application_id = state.get("application_id")
+            if req.campaign and row["revision"] == 0:
+                state["campaign"] = req.campaign
+            # Replaying a confirmed turn after a crash reopens the same application.
+            state.setdefault("submission_key", str(uuid5(NAMESPACE_URL, f"{req.session_id}/{row['revision']}")))
+            private_reply = state.get("stage") in ("COLLECT_PHONE", "COLLECT_ADDRESS", "COLLECT_NAME",
+                                                   "DRAFT_PHONE", "DRAFT_ADDRESS")
+            private_label = any(match.lastgroup in ("name", "address", "phone") for match in LABEL.finditer(req.message))
+            content = ("[applicant details supplied]" if (private_reply and not state.get("confirm_crm")) or private_label or
+                       state.get("editing") in ("name", "phone", "address") else redact(req.message, state, show_pan=True))
+            history = safe_history(row["history"], state) + [{"role": "user", "content": content}]
             if req.profile:
                 if row["revision"] != 0:
                     raise HTTPException(409, "Start a new chat to use a different customer profile.")
@@ -94,73 +95,71 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             else:
                 with use_profile(state.get("profile")):
                     result = asyncio.run(get_chat_agent().handle_message(req.message, state, history))
-        except Exception:
-            sessions.finish(req.session_id, owner)
-            raise
-        decision = result.get("decision") or result["state"].get("decision") or {}
-        checks_announcement = ""
-        if "KYC" in decision.get("trace", []) and decision.get("stage") in ("CREDIT", "SANCTION"):
-            checks = decision.get("checks") or []
-            score = checks[-1].get("score") if checks else decision.get("result", {}).get("score")
-            check_signature = [result["state"].get(key) for key in ("pan", "phone", "address")] + [score]
-            if (score is not None and result["state"].get("application_id") != previous_application_id
-                    and state.get("announced_checks") != check_signature):
-                source = ("Fictional applicant details checked against the generated demo profile."
-                          if result["state"].get("profile") else "KYC verified against the registered demo CRM record.")
-                checks_announcement = f"{source} Mock credit bureau score: {score}/900."
-        result["reply"] = indian_currency_text(result["reply"])
-        result["state"]["owner_digest"] = row["state"].get("owner_digest") or principal.get()
-        draft = result["state"]
-        if content == "[applicant details supplied]":
-            # Echo only accepted identity fields included in this turn, even for mixed messages.
-            parts = []
-            if draft.get("pan") and draft["pan"] in req.message.upper():
-                parts.append(draft["pan"])
-            if draft.get("name") and re.search(r"\b" + re.escape(draft["name"]) + r"\b", req.message, re.I):
-                parts.append(draft["name"])
-            if parts:
-                content = " · ".join(parts)
-        content = redact(content, draft, show_name=True, show_pan=True)
-        history[-1]["content"] = content
-        history.append({"role": "assistant", "content": result["reply"]})
-        cards = result.get("repayment_cards")
-        if cards is None and draft.get("loan_amount") and draft.get("stage") == "CONSULTATION":
-            agent = get_chat_agent()
-            choices = [draft["tenure_months"]] if draft.get("tenure_months") else draft.get("comparison_months", [])
-            cards = [agent.repayment_card(draft["loan_amount"], months) for months in choices]
-        cards = cards or []
-        result["repayment_cards"] = cards
-        facts = reply_facts(draft, decision, cards, result.pop("next_required_fields", []), result["reply"])
-        if advice := result.pop("sales_advice", None):
-            facts["claims"]["ADVICE"] = indian_currency_text(advice.rstrip("."))
-            facts["required_claims"].append("ADVICE")
-        prior = [{"role": turn["role"], "content": redact(turn["content"], draft)}
-                 for turn in history[:-2][-6:]]
-        if "Application Summary — Please Review" in result["reply"]:
-            draft["llm_status"] = "structured_summary"
-        else:
-            result["reply"], draft["llm_status"] = get_chat_agent().llm_service.generate_natural_reply(
-                user_message=redact(content, draft), recent_history=prior,
-                verified_facts=facts, fallback_reply=result["reply"])
-        if checks_announcement:
-            result["reply"] = checks_announcement + "\n\n" + result["reply"]
-            draft["announced_checks"] = check_signature
-        current_terms = tuple(draft.get(key) for key in ("loan_amount", "tenure_months", "monthly_income"))
-        amount, months, income = current_terms
-        if (current_terms != before_terms and amount and months and income
-                and draft.get("stage", "").startswith(("COLLECT_", "DRAFT_"))
-                and draft.get("estimated_emi", 0) >= income):
-            emi = draft["estimated_emi"]
-            advisory = indian_currency_text(
-                f"An EMI of ₹{emi:,.2f} uses your entire stated monthly income of ₹{income:,.2f} or more. "
-                "You can compare a smaller amount or longer term before confirming."
-            )
-            result["reply"] = advisory + "\n\n" + result["reply"]
-        history[-1]["content"] = result["reply"]
-        if cards:
-            history[-1]["repayment_cards"] = cards
-        revision = row["revision"] + 1
-        sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)
+            decision = result.get("decision") or result["state"].get("decision") or {}
+            checks_announcement = ""
+            if "KYC" in decision.get("trace", []) and decision.get("stage") in ("CREDIT", "SANCTION"):
+                checks = decision.get("checks") or []
+                score = checks[-1].get("score") if checks else decision.get("result", {}).get("score")
+                check_signature = [result["state"].get(key) for key in ("pan", "phone", "address")] + [score]
+                if (score is not None and result["state"].get("application_id") != previous_application_id
+                        and state.get("announced_checks") != check_signature):
+                    source = ("Fictional applicant details checked against the generated demo profile."
+                              if result["state"].get("profile") else "KYC verified against the registered demo CRM record.")
+                    checks_announcement = f"{source} Mock credit bureau score: {score}/900."
+            result["reply"] = indian_currency_text(result["reply"])
+            result["state"]["owner_digest"] = row["state"].get("owner_digest") or principal.get()
+            draft = result["state"]
+            if content == "[applicant details supplied]":
+                # Echo only accepted identity fields included in this turn, even for mixed messages.
+                parts = []
+                if draft.get("pan") and draft["pan"] in req.message.upper():
+                    parts.append(draft["pan"])
+                if draft.get("name") and re.search(r"\b" + re.escape(draft["name"]) + r"\b", req.message, re.I):
+                    parts.append(draft["name"])
+                if parts:
+                    content = " · ".join(parts)
+            content = redact(content, draft, show_name=True, show_pan=True)
+            history[-1]["content"] = content
+            history.append({"role": "assistant", "content": result["reply"]})
+            cards = result.get("repayment_cards")
+            if cards is None and draft.get("loan_amount") and draft.get("stage") == "CONSULTATION":
+                agent = get_chat_agent()
+                choices = [draft["tenure_months"]] if draft.get("tenure_months") else draft.get("comparison_months", [])
+                cards = [agent.repayment_card(draft["loan_amount"], months) for months in choices]
+            cards = cards or []
+            result["repayment_cards"] = cards
+            facts = reply_facts(draft, decision, cards, result.pop("next_required_fields", []), result["reply"])
+            if advice := result.pop("sales_advice", None):
+                facts["claims"]["ADVICE"] = indian_currency_text(advice.rstrip("."))
+                facts["required_claims"].append("ADVICE")
+            prior = [{"role": turn["role"], "content": redact(turn["content"], draft)}
+                     for turn in history[:-2][-6:]]
+            if "Application Summary — Please Review" in result["reply"]:
+                draft["llm_status"] = "structured_summary"
+            else:
+                result["reply"], draft["llm_status"] = get_chat_agent().llm_service.generate_natural_reply(
+                    user_message=redact(content, draft), recent_history=prior,
+                    verified_facts=facts, fallback_reply=result["reply"])
+            if checks_announcement:
+                result["reply"] = checks_announcement + "\n\n" + result["reply"]
+                draft["announced_checks"] = check_signature
+            current_terms = tuple(draft.get(key) for key in ("loan_amount", "tenure_months", "monthly_income"))
+            amount, months, income = current_terms
+            if (current_terms != before_terms and amount and months and income
+                    and draft.get("stage", "").startswith(("COLLECT_", "DRAFT_"))
+                    and draft.get("estimated_emi", 0) >= income):
+                emi = draft["estimated_emi"]
+                advisory = indian_currency_text(
+                    f"An EMI of ₹{emi:,.2f} uses your entire stated monthly income of ₹{income:,.2f} or more. "
+                    "You can compare a smaller amount or longer term before confirming."
+                )
+                result["reply"] = advisory + "\n\n" + result["reply"]
+            history[-1]["content"] = result["reply"]
+            if cards:
+                history[-1]["repayment_cards"] = cards
+            revision = row["revision"] + 1
+            sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)
+        owner = None
         logger.info("chat_turn", stage=state.get("stage", "COLLECT_PAN"), campaign=state.get("campaign"),
                     elapsed_ms=round((perf_counter() - started) * 1000), revision=revision)
         return dict(result, state=public_state(result["state"]),
@@ -171,7 +170,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
                     user_message=content, revision=revision)
     except TurnConflict:
         raise HTTPException(409, "Another turn updated this chat. Refresh to see the latest reply.")
-    except HTTPException:
+    except (HTTPException, SQLAlchemyError):
         raise
     except Exception:
         logger.logger.exception("Chat turn failed")

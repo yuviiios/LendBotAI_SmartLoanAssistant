@@ -34,6 +34,12 @@ app.state.allowed_origins = allowed_origins
 app.middleware("http")(browser_access)
 
 
+@app.exception_handler(SQLAlchemyError)
+async def database_unavailable(request, exc):
+    return JSONResponse({"detail": "The database is temporarily unavailable. Please retry."}, status_code=503,
+                        headers={"Retry-After": "5"})
+
+
 @app.exception_handler(RequestValidationError)
 async def invalid_input(request, exc):
     return JSONResponse({"detail": "Check the format and range of the supplied fields."}, status_code=422)

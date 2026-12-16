@@ -38,11 +38,22 @@ function ReviewCard({ details: d }) {
   </section>;
 }
 
+function fetchWithTimeout(url, options = {}) {
+  const timeout = AbortSignal.timeout(45000);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  return fetch(url, { ...options, signal });
+}
+
 async function readJson(response) {
   const fallback = "We couldn’t process that request. Please try again.";
   if (!response.headers.get("content-type")?.includes("application/json")) throw new Error(fallback);
   let data;
-  try { data = await response.json(); } catch { throw new Error(fallback); }
+  try {
+    data = await response.json();
+  } catch (error) {
+    if (error.name === "TimeoutError" || error.name === "AbortError") throw error;
+    throw new Error(fallback);
+  }
   if (data?.error === true) throw new Error(fallback);
   return data;
 }
@@ -95,7 +106,7 @@ function App() {
       const endpoint = defaultApi;
       // Existing hosted chats may still have an owner cookie on the original API host.
       if (useProxy && savedId === sessionId && savedEndpoint !== "proxy") {
-        const original = await fetch(hostedApi + "/api/chat/" + sessionId, options);
+        const original = await fetchWithTimeout(hostedApi + "/api/chat/" + sessionId, options);
         if (original.ok) {
           const data = await readJson(original);
           if (data.revision > 0 && !controller.signal.aborted) {
@@ -106,7 +117,7 @@ function App() {
           }
         } else if (original.status !== 404) throw new Error("Could not restore this chat. Refresh to retry.");
       }
-      const response = await fetch(endpoint + "/api/chat/" + sessionId, options);
+      const response = await fetchWithTimeout(endpoint + "/api/chat/" + sessionId, options);
       if (!response.ok) throw new Error(response.status === 404 ? unavailable : "Could not restore this chat. Refresh to retry.");
       const data = await readJson(response);
       if (controller.signal.aborted) return;
@@ -129,7 +140,7 @@ function App() {
     try {
       const body = new FormData();
       body.append("file", file);
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         apiUrl +
           "/api/applications/" +
           pending.application_id +
@@ -137,15 +148,22 @@ function App() {
         { method: "POST", credentials: "include", body },
       );
       const decision = await readJson(response);
-      if (!response.ok)
-        throw new Error(decision.detail || "Upload failed. Please try again.");
-      const latest = await fetch(apiUrl + "/api/chat/" + sessionId, { credentials: "include" });
-      if (!latest.ok) throw new Error("The slip was received. Refresh to see the saved decision.");
-      restore(await readJson(latest));
+      if (response.ok || response.status === 409) {
+        const latest = await fetchWithTimeout(apiUrl + "/api/chat/" + sessionId, { credentials: "include" });
+        if (latest.ok) {
+          const snapshot = await readJson(latest);
+          restore(snapshot);
+          if (snapshot.decision?.result?.status !== "HOLD") return;
+        }
+        if (response.ok) throw new Error("The slip was received. Refresh to see the saved decision.");
+      }
+      throw new Error(decision.detail || "Upload failed. Please try again.");
     } catch (error) {
       setMessages((previous) => [
         ...previous,
-        { role: "bot", text: error instanceof TypeError ? "Upload failed. Please try again." : error.message },
+        { role: "bot", text: error.name === "TimeoutError"
+          ? "The upload took too long. Refresh to check the decision before trying again."
+          : error instanceof TypeError ? "Upload failed. Please try again." : error.message },
       ]);
     } finally {
       sending.current = false;
@@ -168,7 +186,7 @@ function App() {
     setIsLoading(true);
 
     try {
-      const response = await fetch(`${apiUrl}/api/chat`, {
+      const response = await fetchWithTimeout(`${apiUrl}/api/chat`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -190,7 +208,7 @@ function App() {
         throw new Error(unavailable);
       }
       if (response.status === 409) {
-        const latest = await fetch(apiUrl + "/api/chat/" + sessionId, { credentials: "include" });
+        const latest = await fetchWithTimeout(apiUrl + "/api/chat/" + sessionId, { credentials: "include" });
         if (latest.ok) {
           restore(await readJson(latest));
           throw new Error("This chat changed in another tab. Review the latest reply, then send your message again.");
@@ -224,7 +242,9 @@ function App() {
       setInput(current => current || message);
       setMessages(previous => [
         ...previous.filter(turn => turn !== userMessage),
-        { role: "bot", text: error instanceof TypeError ? "We couldn’t process that request. Please try again." : error.message },
+        { role: "bot", text: error.name === "TimeoutError"
+          ? "The reply took too long. Your draft is saved. Refresh to check the chat before sending again."
+          : error instanceof TypeError ? "We couldn’t process that request. Please try again." : error.message },
       ]);
     } finally {
       sending.current = false;

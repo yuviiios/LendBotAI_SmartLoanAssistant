@@ -1,11 +1,15 @@
 """Persist the graph at user-visible boundaries. A revision guards every transition."""
+import json
 import os
 import time
 from functools import lru_cache
+from hashlib import sha256
 from uuid import uuid4
 
-from sqlalchemy import Column, LargeBinary, Integer, JSON, MetaData, String, Table, create_engine, select, update
+from sqlalchemy import Column, Float, LargeBinary, Integer, JSON, MetaData, String, Table, create_engine, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 metadata = MetaData()
 applications = Table("loan_applications", metadata,
@@ -15,6 +19,14 @@ applications = Table("loan_applications", metadata,
     Column("inputs", JSON, nullable=False),
     Column("decision", JSON),
 )
+
+
+application_retries = Table("application_retries", metadata,
+    Column("fingerprint", String(64), primary_key=True),
+    Column("request_key", String(128), nullable=False),
+    Column("expires_at", Float, nullable=False, index=True),
+)
+RETRY_WINDOW_SECONDS = 300
 
 
 letters = Table("sanction_documents", metadata,
@@ -49,6 +61,26 @@ def database():
 def load_application(application_id):
     with database().connect() as conn:
         return conn.execute(select(applications).where(applications.c.id == application_id)).mappings().first()
+
+
+def recent_request_key(inputs):
+    """Deduplicate legacy submissions of the same terms by an established browser."""
+    fingerprint = sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    db = database()
+    now = time.time()
+    request_key = str(uuid4())
+    expires_at = now + RETRY_WINDOW_SECONDS
+    insert = postgres_insert if db.dialect.name == "postgresql" else sqlite_insert
+    statement = insert(application_retries).values(fingerprint=fingerprint, request_key=request_key,
+                                                  expires_at=expires_at)
+    with db.begin() as conn:
+        conn.execute(statement.on_conflict_do_update(
+            index_elements=[application_retries.c.fingerprint],
+            set_={"request_key": request_key, "expires_at": expires_at},
+            where=application_retries.c.expires_at <= now,
+        ))
+        return conn.scalar(select(application_retries.c.request_key)
+                           .where(application_retries.c.fingerprint == fingerprint))
 
 
 def open_application(inputs, request_key):

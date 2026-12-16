@@ -13,3 +13,11 @@ def test_health_checks_the_database(monkeypatch):
     response = client.get("/health")
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable", "database": "unavailable"}
+
+
+
+def test_database_outage_returns_retryable_http_error(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "")
+    response = TestClient(app).post("/api/chat", json={"session_id": "outage", "message": "Hello"})
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
