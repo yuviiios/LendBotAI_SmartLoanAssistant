@@ -61,7 +61,7 @@ test("a first-time applicant compares, edits and completes everything in chat", 
   await page.goto("/");
   await say(page, "Can I afford a loan with a 30k salary?", "How much");
   await say(page, "I need 1 lakh", "Monthly EMI");
-  await page.getByRole("button", {name: "24 months", exact: true}).click();
+  await say(page, "24 months", "selected 24 months");
   await expect(page.locator(".message.bot").last()).toContainText("24 months at");
   await page.getByRole("button", {name: "Start application"}).click();
   await expect(page.locator(".message.bot").last()).toContainText("PAN");

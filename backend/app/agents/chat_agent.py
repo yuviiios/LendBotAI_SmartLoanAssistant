@@ -11,6 +11,7 @@ from app.nlp.intent_classifier import IntentClassifier, Intent
 from app.nlp.entity_extractor import EntityExtractor
 from app.core.logger import StructuredLogger
 from app.services.privacy import redact
+from app.services.repayment_planner import recommend_terms
 
 logger = StructuredLogger("ChatAgent")
 
@@ -586,7 +587,7 @@ class ChatAgent:
         if selected_quote_amount is not None:
             updates["loan_amount"] = selected_quote_amount
         updates.update(details)
-        if stage == "CONSULTATION" and budget:
+        if stage == "CONSULTATION" and budget and not re.search(r"\b(?:salary|income|earn)\b", terms, re.I):
             updates.pop("monthly_income", None)
         if plan and stage == "CONSULTATION" and plan.purpose:
             updates.setdefault("purpose", plan.purpose)
@@ -732,7 +733,10 @@ class ChatAgent:
                 state["journey"] = "personal"
             state.pop("profile", None)
         if budget and not question:
-            state["target_emi"] = float(budget[1].replace(",", "")) * (1000 if budget[2] else 1)
+            target = float(budget[1].replace(",", "")) * (1000 if budget[2] else 1)
+            if not 0 < target <= 1e10:
+                return respond("Please provide a positive monthly payment budget up to ₹10 billion.")
+            state["target_emi"] = target
         if updates:
             if any(state.get(key) != value for key, value in updates.items()):
                 state.pop("submission_key", None)
@@ -758,26 +762,40 @@ class ChatAgent:
                 return respond("How much would you like to borrow? I can compare monthly repayments.")
             months = state.get("tenure_months")
             rules = self.master_agent.sales_agent.supported_products["personal_loan"]
-            choices = [months] if months else [24, 36, 48]
+            if months:
+                choices = [months]
+            else:
+                recommendation = recommend_terms(
+                    amount=amount, rules=rules, calculate_emi=self.master_agent.credit_agent.calculate_emi,
+                    target_emi=state.get("target_emi"), income=state.get("monthly_income"),
+                    existing_obligations=state.get("existing_obligations", 0))
+                choices = list(recommendation.months)
             if not applying and (wants_help or (state.get("awaiting_budget") and not updates.get("tenure_months")) or (budget and not months)):
                 ceiling = state.get("target_emi") or (state.get("monthly_income") or 0) / 2
                 if not ceiling:
                     state["awaiting_budget"] = True
                     return respond("What monthly EMI would you be comfortable paying, or what is your approximate monthly income?")
                 state.pop("awaiting_budget", None)
-                shortest = next((n for n in range(rules["min_tenure"], rules["max_tenure"] + 1)
-                                 if self.master_agent.credit_agent.calculate_emi(
-                                     amount, rules["interest_rate"], n) <= ceiling), None)
+                recommendation = recommend_terms(
+                    amount=amount, rules=rules, calculate_emi=self.master_agent.credit_agent.calculate_emi,
+                    target_emi=state.get("target_emi"), income=state.get("monthly_income"),
+                    existing_obligations=state.get("existing_obligations", 0))
+                shortest = recommendation.shortest_affordable
+                ceiling = recommendation.budget
                 if not months:
-                    state["comparison_months"] = sorted(set([shortest or rules["max_tenure"], min((shortest or rules["max_tenure"]) + 6, rules["max_tenure"]), rules["max_tenure"]]))
-                basis = "your EMI budget" if state.get("target_emi") else "half your stated income"
+                    state["comparison_months"] = list(recommendation.months)
+                if state.get("target_emi") is not None and state.get("monthly_income") is not None:
+                    basis = "the lower of your EMI budget and half your stated income after existing obligations"
+                else:
+                    basis = "your EMI budget" if state.get("target_emi") is not None else "half your stated income after existing obligations"
                 if shortest is None:
                     advice = f"Even the longest available term exceeds {basis} of ₹{ceiling:,.2f}."
                     question = "Would you like to compare a smaller amount?"
                 else:
                     advice = f"A term of {shortest} months is the shortest available within {basis} of ₹{ceiling:,.2f}."
                     question = "Would you prefer that term or a lower monthly payment?"
-                return dict(respond(f"{advice} {question}"), sales_advice=advice)
+                cards = [self.repayment_card(amount, n) for n in recommendation.months]
+                return dict(respond(f"{advice} {question}"), sales_advice=advice, repayment_cards=cards)
             state.pop("comparison_months", None)
             if months:
                 state.pop("awaiting_budget", None)

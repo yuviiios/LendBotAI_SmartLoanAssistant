@@ -43,7 +43,7 @@ def test_purpose_discovery_is_carried_into_repayment_comparison():
 
     class Sales:
         supported_products = {"personal_loan": {"interest_rate": 14, "processing_fee": "1-2%",
-            "fee_min_pct": 1, "fee_max_pct": 2}}
+            "fee_min_pct": 1, "fee_max_pct": 2, "min_tenure": 6, "max_tenure": 60}}
 
         @staticmethod
         def discovery_focus(message, llm):
@@ -82,7 +82,7 @@ def test_purpose_discovery_is_carried_into_repayment_comparison():
     result = __import__("asyncio").run(agent.handle_message("wedding", state, []))
     assert state["purpose"] == "wedding"
     assert "For a wedding budget" in result["reply"]
-    assert state["comparison_months"] == [24, 36, 48]
+    assert state["comparison_months"] == [6, 33, 60]
 
 
 def test_form_free_application_and_restored_pending_action():
@@ -100,7 +100,7 @@ def test_form_free_application_and_restored_pending_action():
     assert "How much" in turn("Can I afford a loan with a 30k salary?")["reply"]
     first = turn("I need 1 lakh for education")
     assert "stated income" in first["reply"] and "PAN" not in first["reply"]
-    assert first["state"]["comparison_months"] == [24, 36, 48]
+    assert first["state"]["comparison_months"] == [7, 34, 60]
     turn("24 months")
     assert "PAN" in turn("apply")["reply"]
     turn("what is the rate?")
