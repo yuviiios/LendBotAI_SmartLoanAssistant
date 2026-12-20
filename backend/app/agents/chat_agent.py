@@ -95,12 +95,14 @@ class ChatAgent:
         self.planner = ConversationPlanner(llm_service)
         self.consultation = ConsultationDialogue(master_agent, llm_service)
 
-    def _answer_question(self, message, history, topic=None):
+    def _answer_question(self, message, history, topic=None, state=None):
         product = self.master_agent.get_product_info()["products"][0]
         answers = {"rate": f"The annual interest rate is {product['interest_rate']}.",
                    "fees": f"The processing fee is {product['processing_fee']} of principal.",
                    "emi": "EMI is the monthly payment covering interest and principal.",
                    "prepayment": product["prepayment"]}
+        if state and state.get("loan_amount"):
+            answers["fees"] = self.consultation._fees(state["loan_amount"])
         if topic in answers:
             return answers[topic]
         for topic, pattern in {"rate": "interest|rate", "fees": "fee|charge",
@@ -205,7 +207,7 @@ class ChatAgent:
             state["stage"] = stage = "DONE"
         topic = product_question(message.lower())
         if topic and stage in ("COLLECT_PHONE", "COLLECT_ADDRESS", "AWAITING_SALARY_SLIP"):
-            reply = self._answer_question(message, history, topic)
+            reply = self._answer_question(message, history, topic, state)
             if stage == "AWAITING_SALARY_SLIP":
                 reply += " Your application is still waiting for the sample salary slip."
             elif state.get("confirm_crm"):
@@ -265,7 +267,7 @@ class ChatAgent:
                     "state": state, "decision": decision}
 
         if stage in ("COLLECT_ADDRESS", "COLLECT_PHONE"):
-            return {"reply": self._answer_question(message, history) + " " +
+            return {"reply": self._answer_question(message, history, state=state) + " " +
                     ("What is the registered address?" if stage == "COLLECT_ADDRESS" else "What is the registered phone?"),
                     "state": state}
 
@@ -305,7 +307,7 @@ class ChatAgent:
             if words in ("ok", "okay", "thanks", "thank you"):
                 reply = "You're welcome. Your application outcome is saved here."
             elif intent == Intent.ASK_QUESTION and re.search(r"interest|fees?|prepay|instalment", words):
-                reply = self._answer_question(message, history)
+                reply = self._answer_question(message, history, state=state)
             elif result.get("reason_code") == "LOW_SCORE":
                 reply = ("This offer requires a simulated credit score of at least 700. A smaller amount or salary "
                          "slip won’t change the score check. I can still explain the requirement or help compare "
@@ -466,7 +468,7 @@ class ChatAgent:
         """Execute a bounded sequence of a volunteered detail and a question."""
         split = re.split(r"(?:[.;,]\s*|\s+and\s+)(?=(?:what|how|can i|is there|do you|tell me|show me|explain)\b)",
                          message.strip(), maxsplit=1, flags=re.I)
-        if (len(split) == 2 and re.search(r"\b(?:income|salary|earn|loan|borrow|need|name|address|phone|purpose|amount|tenure)\b", split[0], re.I)
+        if (len(split) == 2 and re.search(r"\b(?:income|salary|earn|loan|borrow|need|name|address|phone|purpose|amount|tenure|make|increase|reduce|change|set)\b", split[0], re.I)
                 and not re.search(r"\b(?:confirm|apply|yes|cancel)\b", split[0], re.I)):
             statement_intent, _ = self.intent_classifier.predict(split[0])
             collected = await self._draft_turn(split[0], state, statement_intent, history)
@@ -639,9 +641,9 @@ class ChatAgent:
             if plan.intent == "greeting":
                 intent = Intent.GREETING
             elif plan.intent == "question" and topic:
-                return respond(self._answer_question(message, history, topic))
+                return respond(self._answer_question(message, history, topic, state))
         if topic and not updates and budget is None and obligations is None and not hypothetical:
-            return respond(self._answer_question(message, history, topic))
+            return respond(self._answer_question(message, history, topic, state))
         if (question and not (wants_help and not hypothetical and not comparison_tenures
                                and not e.tenure_months and not topic)) or (intent == Intent.ASK_QUESTION and not (field or updates or wants_help or budget)):
             amount = updates.get("loan_amount", state.get("loan_amount") or state.get("consultation", {}).get("loan_amount"))
@@ -657,6 +659,16 @@ class ChatAgent:
                 baseline = [state["tenure_months"]] if state.get("tenure_months") and not hypothetical else []
                 choices = comparison_tenures or ([e.tenure_months] if e.tenure_months is not None
                                                  else sorted(set([*baseline, *recommendation.months])))
+                cost_comparison = bool(re.search(r"\b(?:extra interest|interest difference|difference in interest|how much.*interest.*compar|save.*interest|total interest.*versus)\b", words))
+                if cost_comparison and len(choices) == 1:
+                    previous = state.get("comparison_months", [])
+                    candidates = [previous[0]] if len(previous) == 1 else []
+                    candidates.append(state.get("tenure_months"))
+                    reference = next((n for n in candidates if n and n != choices[0]), None)
+                    if reference and reference != choices[0]:
+                        choices = sorted({reference, choices[0]})
+                    else:
+                        return respond("Which other repayment term would you like to compare the interest with?")
                 for n in choices:
                     check = self.master_agent.validate_loan_params(amount, n)
                     if check["status"] == "INVALID":
@@ -665,6 +677,8 @@ class ChatAgent:
                     state.get("purpose") or state.get("sales_focus"))
                 cards = [self.consultation.repayment_card(amount, n) for n in choices]
                 comparison = intro + "\n".join(self.consultation._describe_quote(card, income) for card in cards)
+                if cost_comparison:
+                    comparison += "\n" + self.consultation.compare_costs(cards)
                 if stage == "CONSULTATION":
                     if not hypothetical:
                         state.setdefault("loan_amount", amount)
@@ -678,12 +692,14 @@ class ChatAgent:
                     memory.ask("quote" if len(choices) == 1 else None)
                     prompt = (" Say ‘first one’ to use this quote, or give the amount and tenure you prefer."
                               if len(choices) == 1 else " Which terms would you like to use?")
-                    return dict(respond(comparison + "\n" + self.consultation._fees(amount) + prompt), repayment_cards=cards)
-                return dict(respond(comparison + " Your application terms are unchanged."), repayment_cards=cards)
+                    return dict(respond(comparison + "\n" + self.consultation._fees(amount) + prompt),
+                                repayment_cards=cards, structured_reply=cost_comparison)
+                return dict(respond(comparison + " Your application terms are unchanged."),
+                            repayment_cards=cards, structured_reply=cost_comparison)
             if stage == "CONSULTATION" and "afford" in words and income and not hypothetical:
                 state.setdefault("monthly_income", income)
                 return respond("I can compare repayments against your stated income. How much would you like to borrow?")
-            return respond(self._answer_question(message, history, topic) + (" " + DRAFT_FIELDS[pending][1] if pending in DRAFT_FIELDS else ""))
+            return respond(self._answer_question(message, history, topic, state) + (" " + DRAFT_FIELDS[pending][1] if pending in DRAFT_FIELDS else ""))
         if words == "apply" and state.get("consultation"):
             updates.update({k: v for k, v in state.pop("consultation").items() if v is not None})
         if stage == "HUMAN_REVIEW" and not pending and words.isdigit():

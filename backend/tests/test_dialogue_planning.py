@@ -93,6 +93,29 @@ def test_mixed_update_and_fee_answer_preserves_draft(turn):
     assert result["state"]["tenure_months"] == 24
 
 
+def test_followup_interest_difference_uses_previous_quote_and_verified_numbers(turn):
+    turn("I need 3 lakh")
+    turn("What about 30 months?")
+    quote = turn("How much extra interest would I pay compared with 24 months?")
+    assert [card["months"] for card in quote["repayment_cards"]] == [24, 30]
+    short, long = quote["repayment_cards"]
+    difference = long["interest"] - short["interest"]
+    assert f"₹{difference:,.2f}" in quote["reply"]
+    assert "increases total interest" in quote["reply"]
+
+
+def test_multi_intent_correction_and_prepayment_question(turn):
+    turn("I need 5 lakh")
+    turn("24 months")
+    reply = turn("Make it 3 lakh instead and tell me whether I can close it early")
+    assert reply["state"]["loan_amount"] == 300000
+    assert reply["state"]["tenure_months"] == 24
+    assert "Allowed after" in reply["reply"]
+    fees = turn("What are the processing fees?")
+    assert "3,000.00" in fees["reply"] and "6,000.00" in fees["reply"]
+    assert fees["repayment_cards"] == []
+
+
 def test_function_tool_is_validated_and_automatic_execution_disabled():
     service = LLMService(api_key="test-key", model="test-model")
     captured = {}

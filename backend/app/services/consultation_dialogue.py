@@ -45,6 +45,16 @@ class ConsultationDialogue:
         return (f"Estimated processing fee {rules['processing_fee']} "
                 f"(₹{amount*rules['fee_min_pct']/100:,.2f}–₹{amount*rules['fee_max_pct']/100:,.2f}).")
 
+    @staticmethod
+    def compare_costs(cards):
+        """Explain the actual tradeoff between the shortest and longest displayed terms."""
+        if len(cards) < 2:
+            return ""
+        short, long = min(cards, key=lambda card: card["months"]), max(cards, key=lambda card: card["months"])
+        return (f"The {long['months']}-month term lowers monthly EMI by ₹{short['emi'] - long['emi']:,.2f} "
+                f"and increases total interest by ₹{long['interest'] - short['interest']:,.2f} before fees "
+                f"compared with {short['months']} months.")
+
     def respond(self, state, updates, applying, wants_help, budget, obligations, words):
         memory = DialogueMemory(state)
 
