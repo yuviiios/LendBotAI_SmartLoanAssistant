@@ -55,12 +55,12 @@ def public_state(state):
         view["monthly_income"] = state.get("monthly_income")
     if state.get("stage") == "CONSULTATION" and state.get("loan_amount"):
         tenure = state.get("tenure_months")
-        if tenure in (24, 36):
-            view["quick_replies"] = ["Start application", f"Switch to {24 if tenure == 36 else 36} months"]
-        elif tenure:
-            view["quick_replies"] = ["Start application"]
+        if tenure:
+            view["quick_replies"] = ["Start application", "Compare options"]
         elif state.get("comparison_months"):
             view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]] + ["Help me decide"]
+    if state.get("stage") == "COLLECT_TENURE" and state.get("comparison_months"):
+        view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]]
     if state.get("pan"):
         view["masked_pan"] = redact(state["pan"], {})
     return view

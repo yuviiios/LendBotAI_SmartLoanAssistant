@@ -1,0 +1,151 @@
+from types import SimpleNamespace
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+import pytest
+from pydantic import ValidationError
+
+from app.main import app
+from app.services.conversation_planner import ConversationPlan, ConversationPlanner
+from app.services.llm_service import LLMService
+
+
+@pytest.fixture
+def turn():
+    client = TestClient(app)
+    session_id = str(uuid4())
+
+    def send(message):
+        response = client.post("/api/chat", json={"session_id": session_id, "message": message})
+        assert response.status_code == 200, response.text
+        return response.json()
+    return send
+
+
+def test_budget_and_income_remain_distinct_and_recommendations_follow_budget(turn):
+    quote = turn("I need 3 lakh for education, I can pay 12000 per month")
+    cards = quote["repayment_cards"]
+    assert cards and cards[0]["months"] == 30
+    assert all(card["emi"] <= 12000 for card in cards)
+    fee = turn("What are the processing fees?")
+    assert "processing fee" in fee["reply"] and fee["repayment_cards"] == []
+    turn("30 months")
+    application = turn("Start application")
+    assert application["state"]["stage"] == "COLLECT_INCOME"
+
+
+def test_obligations_change_recommendations_and_income_is_preserved(turn):
+    turn("I need 15 lakh")
+    turn("My salary is 100000")
+    quote = turn("I already pay 20000 in EMIs")
+    assert quote["repayment_cards"][0]["months"] == 50
+    assert all(card["emi"] <= 40000 for card in quote["repayment_cards"])
+    assert "obligations" in quote["reply"]
+
+
+def test_ambiguous_amount_can_be_resolved_without_typing_it_again(turn):
+    turn("need loan for car")
+    assert "Do you mean" in turn("45k")["reply"]
+    turn("salary")
+    quote = turn("2 lakh")
+    assert quote["state"]["loan_amount"] == 200000
+    assert all(card["emi"] <= 22500 for card in quote["repayment_cards"])
+
+
+def test_hypothetical_tenure_selection_and_undo_are_distinct(turn):
+    turn("I need 2 lakh")
+    turn("24 months")
+    hypothetical = turn("What about 30 months?")
+    assert hypothetical["state"]["tenure_months"] == 24
+    assert [card["months"] for card in hypothetical["repayment_cards"]] == [30]
+    selected = turn("yes")
+    assert selected["state"]["tenure_months"] == 30
+    assert selected["state"]["stage"] == "CONSULTATION"
+    turn("Make it 1.5 lakh instead, keep the tenure")
+    restored = turn("Can we go back to the previous amount?")
+    assert restored["state"]["loan_amount"] == 200000
+    assert restored["state"]["tenure_months"] == 30
+
+
+def test_selecting_lowest_interest_uses_current_quote_not_an_old_draft(turn):
+    turn("I need 2 lakh")
+    comparison = turn("What if I borrow 3 lakh for 24 or 36 months?")
+    assert len(comparison["repayment_cards"]) == 2
+    quote = turn("lowest interest")
+    assert quote["state"]["loan_amount"] == 300000
+    assert quote["state"]["tenure_months"] == 24
+
+
+def test_mixed_update_and_fee_answer_preserves_draft(turn):
+    turn("I need 2 lakh")
+    turn("24 months")
+    result = turn("Change amount to 3 lakh and what are the fees?")
+    assert result["state"]["loan_amount"] == 300000
+    assert "processing fee" in result["reply"]
+    assert result["state"]["tenure_months"] == 24
+
+
+def test_function_tool_is_validated_and_automatic_execution_disabled():
+    service = LLMService(api_key="test-key", model="test-model")
+    captured = {}
+
+    def generate_content(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(function_calls=[SimpleNamespace(
+            name="plan_lending_turn", args={"intent": "recommend", "confidence": 0.98})],
+            usage_metadata=None)
+
+    service.client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+    result = service.plan_tool(system_prompt="Plan", user_message="Help decide", schema=ConversationPlan)
+    assert result.intent == "recommend"
+    assert captured["config"].automatic_function_calling.disable is True
+    assert captured["config"].tool_config.function_calling_config.allowed_function_names == ["plan_lending_turn"]
+    with pytest.raises(ValidationError):
+        ConversationPlan.model_validate({"intent": "submit_application", "confidence": 1})
+
+
+def test_planner_fails_closed_and_skips_identity_turns():
+    def fail(**kwargs):
+        raise RuntimeError("provider unavailable")
+
+    planner = ConversationPlanner(SimpleNamespace(configured=True, plan_tool=fail))
+    assert planner.plan("Help me decide", {}, []) is None
+
+    def unexpected(**kwargs):
+        pytest.fail("Sensitive turn was sent to Gemini")
+
+    planner = ConversationPlanner(SimpleNamespace(configured=True, plan_tool=unexpected))
+    assert planner.plan("my PAN is ABCDE1234F", {}, []) is None
+
+
+@pytest.mark.asyncio
+async def test_gemini_plan_routes_an_unfamiliar_request_to_repayment_tool():
+    from app.agents.chat_agent import ChatAgent
+    from app.dependencies import get_master_agent
+
+    def plan_tool(**kwargs):
+        return ConversationPlan(intent="recommend", confidence=0.96)
+
+    llm = SimpleNamespace(configured=True, plan_tool=plan_tool)
+    agent = ChatAgent(get_master_agent(), llm)
+    state = {"stage": "CONSULTATION", "loan_amount": 300000, "target_emi": 12000}
+    result = await agent.handle_message("Find the sensible duration for me", state)
+    assert result["repayment_cards"][0]["months"] == 30
+    assert state["dialogue"]["last_plan"]["source"] == "gemini"
+    assert state["stage"] == "CONSULTATION"
+    assert "human_confirmed" not in state
+
+
+def test_pending_budget_survives_an_information_question(turn):
+    turn("I need 3 lakh")
+    turn("Help me decide")
+    assert turn("What are the processing fees?")["repayment_cards"] == []
+    result = turn("12000")
+    assert result["repayment_cards"][0]["months"] == 30
+
+
+def test_hinglish_budget_is_an_advisory_constraint(turn):
+    turn("I need 2 lakh")
+    result = turn("EMI 8k se kam rakhna")
+    assert result["state"]["loan_amount"] == 200000
+    assert all(card["emi"] <= 8000 for card in result["repayment_cards"])

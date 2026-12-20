@@ -158,6 +158,7 @@ class LLMService:
                 latency_ms=round((perf_counter() - started) * 1000),
             )
             raise
+
         except Exception as exc:
             logger.exception(
                 "llm_request", workflow=workflow, provider="google_gemini",
@@ -166,6 +167,34 @@ class LLMService:
                 latency_ms=round((perf_counter() - started) * 1000),
             )
             raise
+
+    def plan_tool(self, *, system_prompt, user_message, schema):
+        """Ask Gemini for one structured planning tool call and validate its arguments."""
+        if self.client is None:
+            raise RuntimeError("Conversation model unavailable")
+        started = perf_counter()
+        tool_name = "plan_lending_turn"
+        response = self.client.models.generate_content(
+            model=self.model,
+            contents=user_message,
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                tools=[types.Tool(function_declarations=[types.FunctionDeclaration(
+                    name=tool_name, description="Propose a lending dialogue action.",
+                    parameters_json_schema=schema.model_json_schema())])],
+                tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(
+                    mode="ANY", allowed_function_names=[tool_name])),
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                temperature=0,
+            ),
+        )
+        calls = response.function_calls or []
+        if len(calls) != 1 or calls[0].name != tool_name:
+            raise ValueError("Expected one lending planning call")
+        result = schema.model_validate(calls[0].args)
+        logger.info("llm_request", workflow="conversation_planning", model=self.model, status="success",
+                    latency_ms=round((perf_counter() - started) * 1000), **self._usage(response))
+        return result
 
     def generate_natural_reply(self, *, user_message, recent_history, verified_facts, fallback_reply):
         """Phrase a completed turn without granting the model any workflow authority."""

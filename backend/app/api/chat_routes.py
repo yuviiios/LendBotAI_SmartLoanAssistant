@@ -130,7 +130,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
                 facts["required_claims"].append("ADVICE")
             prior = [{"role": turn["role"], "content": redact(turn["content"], draft)}
                      for turn in history[:-2][-6:]]
-            if "Application Summary — Please Review" in result["reply"]:
+            if result.pop("structured_reply", False) or "Application Summary — Please Review" in result["reply"]:
                 draft["llm_status"] = "structured_summary"
             else:
                 result["reply"], draft["llm_status"] = get_chat_agent().llm_service.generate_natural_reply(

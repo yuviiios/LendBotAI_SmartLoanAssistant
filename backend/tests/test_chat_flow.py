@@ -316,6 +316,6 @@ async def test_compare_keeps_custom_tenure_and_offers_longer_terms(chat_agent):
     state = {"stage": "HUMAN_REVIEW", "pan": "ABCDE1234F", "monthly_income": 88950,
              "loan_amount": 1550000, "tenure_months": 38}
     result = await chat_agent.handle_message("Compare options", state, [])
-    for term in (38, 48, 60):
+    for term in (38, 45, 60):
         assert f"{term} months at" in result["reply"]
     assert state["tenure_months"] == 38

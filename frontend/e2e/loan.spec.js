@@ -15,7 +15,7 @@ async function apply(page, {pan, amount, phone, address, expected, tenure = "24 
   await say(page, "Hello", "education");
   await say(page, "I need " + amount + " for course fees", "Monthly EMI");
   await say(page, pan, "income");
-  await say(page, "60000", "36 months");
+  await say(page, "60000", "Which tenure");
   await say(page, tenure, "Application Summary");
   await say(page, "yes", "phone");
   await say(page, phone, "street address");
@@ -93,7 +93,7 @@ test("changing tenure survives refresh and updates the progress panel", async ({
   await page.goto("/");
   await say(page, "Need 2 lakh", "Monthly EMI");
   await say(page, "ABCDE1234F", "income");
-  await say(page, "23k", "36 months");
+  await say(page, "23k", "Which tenure");
   await say(page, "1.2 years", "14.4 months");
   await say(page, "12 months", "Application Summary");
   const before = await page.getByRole("region", { name: "Application review" }).getByText("Monthly EMI", { exact: true }).locator("+ dd").innerText();
