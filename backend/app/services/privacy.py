@@ -56,7 +56,8 @@ def public_state(state):
     if state.get("stage") == "CONSULTATION" and state.get("loan_amount"):
         tenure = state.get("tenure_months")
         if tenure:
-            view["quick_replies"] = ["Start application", "Compare options"]
+            alternatives = [f"{n} months" for n in state.get("comparison_months", []) if n != tenure]
+            view["quick_replies"] = ["Start application", *alternatives, "Compare options"]
         elif state.get("comparison_months"):
             view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]] + ["Help me decide"]
     if state.get("stage") == "COLLECT_TENURE" and state.get("comparison_months"):

@@ -45,6 +45,7 @@ async def test_chat_waits_for_evidence_instead_of_closing():
     chat = ChatAgent(get_master_agent(), Mock())
     state = {"stage": "HUMAN_REVIEW", "phone": "0000000001", "address": "11 Demo Lane", "pan": "ABCDE1234F", "monthly_income": 999999,
              "loan_amount": 300000, "tenure_months": 24}
+    chat._show_review_summary(state, [])
     result = await chat.handle_message("yes", state)
     assert result["state"]["stage"] == "AWAITING_SALARY_SLIP"
     assert result["decision"]["result"]["reason_code"] == "SALARY_SLIP_REQUIRED"

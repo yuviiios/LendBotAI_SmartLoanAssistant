@@ -76,6 +76,14 @@ def test_selecting_lowest_interest_uses_current_quote_not_an_old_draft(turn):
     assert quote["state"]["tenure_months"] == 24
 
 
+def test_selecting_displayed_tenure_uses_hypothetical_amount(turn):
+    turn("I need 2 lakh")
+    turn("24 months")
+    turn("What if I borrow 3 lakh for 36 months?")
+    result = turn("36 months")
+    assert (result["state"]["loan_amount"], result["state"]["tenure_months"]) == (300000, 36)
+
+
 def test_mixed_update_and_fee_answer_preserves_draft(turn):
     turn("I need 2 lakh")
     turn("24 months")
@@ -149,3 +157,47 @@ def test_hinglish_budget_is_an_advisory_constraint(turn):
     result = turn("EMI 8k se kam rakhna")
     assert result["state"]["loan_amount"] == 200000
     assert all(card["emi"] <= 8000 for card in result["repayment_cards"])
+
+
+def test_undo_restores_the_entire_last_financial_revision(turn):
+    turn("I need 2 lakh")
+    turn("24 months")
+    changed = turn("Change amount to 3 lakh and tenure to 36 months")
+    assert (changed["state"]["loan_amount"], changed["state"]["tenure_months"]) == (300000, 36)
+    undone = turn("Undo my last change")
+    assert (undone["state"]["loan_amount"], undone["state"]["tenure_months"]) == (200000, 24)
+
+
+@pytest.mark.asyncio
+async def test_confirmation_is_bound_to_the_terms_shown_for_review():
+    from app.agents.chat_agent import ChatAgent
+    from app.dependencies import get_master_agent
+
+    agent = ChatAgent(get_master_agent(), SimpleNamespace(configured=False))
+    state = {"stage": "HUMAN_REVIEW", "pan": "ABCDE1234F", "monthly_income": 60000,
+             "loan_amount": 100000, "tenure_months": 24}
+    agent._show_review_summary(state, [])
+    state["loan_amount"] = 150000
+    result = await agent.handle_message("yes", state)
+    assert "Application Summary" in result["reply"]
+    assert not state.get("human_confirmed")
+    await agent.handle_message("yes", state)
+    assert state["human_confirmed"]
+    state["loan_amount"] = 160000
+    state["stage"] = "PROCESSING"
+    result = await agent.handle_message("", state)
+    assert result["state"]["stage"] == "HUMAN_REVIEW"
+    assert "application_id" not in state
+
+
+@pytest.mark.asyncio
+async def test_product_question_is_answered_without_advancing_document_hold():
+    from app.agents.chat_agent import ChatAgent
+    from app.dependencies import get_master_agent
+
+    agent = ChatAgent(get_master_agent(), SimpleNamespace(configured=False))
+    state = {"stage": "AWAITING_SALARY_SLIP", "decision": {"result": {"status": "HOLD"}}}
+    response = await agent.handle_message("Can I close the loan early?", state)
+    assert "Allowed after" in response["reply"]
+    assert "salary slip" in response["reply"]
+    assert state["stage"] == "AWAITING_SALARY_SLIP"

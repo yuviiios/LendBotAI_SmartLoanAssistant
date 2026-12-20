@@ -260,3 +260,20 @@ test("an interrupted chat request preserves the draft and can be retried", async
   await input.press("Enter");
   await expect(page.locator(".message.bot").last()).toContainText("Monthly EMI");
 });
+
+test("budget planning survives refresh and fee interruptions without duplicating quotes", async ({page}) => {
+  await page.goto("/");
+  await say(page, "I need 3 lakh for education", "Monthly EMI");
+  await say(page, "Help me decide", "comfortable paying");
+  await expect(page.locator(".message.bot").last().getByLabel("Repayment estimate")).toHaveCount(0);
+  await say(page, "What are the fees?", "processing fee");
+  await expect(page.locator(".message.bot").last().getByLabel("Repayment estimate")).toHaveCount(0);
+  await page.reload();
+  await say(page, "12000", "shortest available within your EMI budget");
+  const options = page.locator(".message.bot").last().getByLabel("Repayment estimate");
+  await expect(options.first()).toContainText("30 months");
+  await page.getByRole("button", {name: "30 months", exact: true}).click();
+  await expect(page.getByRole("complementary", {name: "Application overview"})).toContainText("30 months");
+  await say(page, "What about 36 months?", "36 months");
+  await expect(page.getByRole("complementary", {name: "Application overview"})).toContainText("30 months");
+});

@@ -138,7 +138,7 @@ class ChatAgent:
         if stage in ("COLLECT_PHONE", "COLLECT_ADDRESS", "PROCESSING", "HUMAN_REVIEW"):
             missing = next((step for key, (step, _) in required.items() if not state.get(key)), None)
             if missing:
-                state.pop("human_confirmed", None)
+                DialogueMemory(state).clear_confirmation()
                 state["stage"] = stage = missing
         if stage == "COLLECT_ADDRESS" and not state.get("phone"):
             state["stage"] = stage = "COLLECT_PHONE"
@@ -217,7 +217,7 @@ class ChatAgent:
             words = message.strip().lower().rstrip(".!")
             if words in ("yes", "correct", "still current", "confirm details", "yes, both are current", "both are current"):
                 record = self.master_agent.kyc_agent.lookup_customer(state.get("pan", ""))
-                if record["status"] == "FOUND" and state.get("human_confirmed"):
+                if record["status"] == "FOUND" and DialogueMemory(state).confirmed():
                     state.pop("confirm_crm", None)
                     state.update(phone=record["phone"], address=record["address"], stage="PROCESSING")
                     return await self._process_application(state, history)
@@ -225,7 +225,7 @@ class ChatAgent:
                 state.pop("confirm_crm", None)
                 return {"reply": "Please enter the phone number registered to your profile.", "state": state}
         if stage in ("COLLECT_PHONE", "COLLECT_ADDRESS") and re.match(r"^(change|edit|update)\b", message.strip(), re.I):
-            state.pop("human_confirmed", None)
+            DialogueMemory(state).clear_confirmation()
             state["stage"] = "HUMAN_REVIEW"
             return await self._draft(message, state, intent, history)
 
@@ -338,7 +338,7 @@ class ChatAgent:
 
 
     async def _process_application(self, state, history):
-        if not state.get("human_confirmed"):
+        if not DialogueMemory(state).confirmed():
             state["stage"] = "HUMAN_REVIEW"
             return self._show_review_summary(state, history)
 
@@ -358,7 +358,7 @@ class ChatAgent:
             state["stage"] = "DONE"
         except Exception:
             state["stage"] = "HUMAN_REVIEW"
-            state.pop("human_confirmed", None)
+            DialogueMemory(state).clear_confirmation()
             return {"reply": "Processing was interrupted. Your terms are saved. Confirm again to retry.", "state": state}
 
         return self._render_decision("", state, Intent.OUT_OF_SCOPE, history)
@@ -451,6 +451,7 @@ class ChatAgent:
             "phone_ending": state["phone"][-4:] if state.get("phone") else None,
             "location": customer.city if customer else None,
         }
+        DialogueMemory(state).review_shown()
         return {"reply": (
             f"Application Summary — Please Review\nPAN: {pan[:2]}*******{pan[-1]}\n"
             f"Monthly income: ₹{state['monthly_income']:,.0f}\nLoan amount: ₹{amount:,.0f}\n"
@@ -559,6 +560,10 @@ class ChatAgent:
                     return respond("Which of the displayed repayment options would you like to select?")
             elif words.isdigit() and int(words) <= 120:
                 context = "COLLECT_TENURE"
+                if int(words) in state["comparison_months"]:
+                    selected_quote_amount = state.get("comparison_amount")
+            elif (match := re.fullmatch(r"(\d+)\s*months?", words)) and int(match[1]) in state["comparison_months"]:
+                selected_quote_amount = state.get("comparison_amount")
         e = self.entity_extractor.extract(terms, context.lower())
         updates = {k: v for k, v in dict(pan=e.pan, monthly_income=e.income, loan_amount=e.amount,
                                          tenure_months=e.tenure_months).items() if v is not None}
@@ -593,11 +598,19 @@ class ChatAgent:
             previous_field = next((key for label, key in (("amount", "loan_amount"), ("tenure", "tenure_months"),
                                    ("income", "monthly_income"), ("salary", "monthly_income")) if label in words),
                                   previous_field)
+        undo_revision = False
         if previous_field and not hypothetical:
             previous = state.get("previous", {}).get(previous_field)
             if previous is None:
                 return respond("I do not have a previous value for that field yet.")
             updates = {previous_field: previous}
+            question = False
+        elif not hypothetical and (re.fullmatch(r"(?:undo|revert)(?: (?:my |the )?(?:last change|last edit|that))?", words)
+                                   or (plan and plan.intent == "restore")):
+            updates = memory.last_revision()
+            if not updates:
+                return respond("There is no previous set of loan terms to restore yet.")
+            undo_revision = True
             question = False
         if budget is not None and not 0 < budget <= 1e10:
             return respond("Please provide a positive monthly payment budget up to ₹10 billion.")
@@ -708,7 +721,9 @@ class ChatAgent:
         if pending == "pan" and not e.pan:
             return respond("Please enter your PAN with five letters, four digits and one letter.")
         if stage == "HUMAN_REVIEW" and not pending and CONFIRM.fullmatch(words):
-            state.update(human_confirmed=True, stage="COLLECT_PHONE")
+            if not memory.confirm_review():
+                return self._show_review_summary(state, history)
+            state["stage"] = "COLLECT_PHONE"
             if state.get("journey") == "personal":
                 if state["pan"] in customers_by_pan():
                     state.update(journey="preset", stage="PROCESSING")
@@ -761,6 +776,10 @@ class ChatAgent:
         financial_change = any(state.get(key) != value for key, value in updates.items()
                                if key in ("loan_amount", "tenure_months", "monthly_income"))
         if updates:
+            if undo_revision:
+                memory.consume_revision()
+            else:
+                memory.record_revision(updates)
             if any(state.get(key) != value for key, value in updates.items()):
                 state.pop("submission_key", None)
             for key, value in updates.items():
@@ -768,7 +787,7 @@ class ChatAgent:
                     state.setdefault("previous", {})[key] = state[key]
             state.update(updates)
             state.pop("editing", None)
-            state.pop("human_confirmed", None)
+            memory.clear_confirmation()
         if financial_change or applying:
             memory.clear_quotes()
             if memory.pending == "clarify_amount":

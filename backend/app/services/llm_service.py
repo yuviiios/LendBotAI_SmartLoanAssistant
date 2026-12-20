@@ -151,19 +151,18 @@ class LLMService:
             )
             return result
         except errors.APIError as exc:
-            logger.exception(
+            logger.error(
                 "llm_request", workflow=workflow, provider="google_gemini",
                 model=self.model, status="error", http_status=getattr(exc, "code", None),
-                error_type=type(exc).__name__, error_message=str(getattr(exc, "message", exc))[:500],
+                error_type=type(exc).__name__,
                 latency_ms=round((perf_counter() - started) * 1000),
             )
             raise
 
         except Exception as exc:
-            logger.exception(
+            logger.error(
                 "llm_request", workflow=workflow, provider="google_gemini",
                 model=self.model, status="error", error_type=type(exc).__name__,
-                error_message=str(exc)[:500],
                 latency_ms=round((perf_counter() - started) * 1000),
             )
             raise
