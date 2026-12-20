@@ -1,5 +1,6 @@
 """Only the private workflow state contains applicant identifiers."""
 import re
+from app.services.chat_ui import chat_ui
 
 from app.nlp.applicant_slots import PROMPTS
 
@@ -62,6 +63,7 @@ def public_state(state):
             view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]] + ["Help me decide"]
     if state.get("stage") == "COLLECT_TENURE" and state.get("comparison_months"):
         view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]]
+    view["ui"] = chat_ui(state)
     if state.get("pan"):
         view["masked_pan"] = redact(state["pan"], {})
     return view

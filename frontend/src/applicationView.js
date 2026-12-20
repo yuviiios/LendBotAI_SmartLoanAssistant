@@ -1,3 +1,13 @@
+export function currentQuoteIndex(messages, choice) {
+  if (!choice?.months?.length) return -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const cards = messages[i].cards || [];
+    if (cards.length === choice.months.length &&
+        cards.every(card => card.amount === choice.amount && choice.months.includes(card.months))) return i;
+  }
+  return -1;
+}
+
 export function applicationView(state = {}, decision = {}, previous = {}, progress = null) {
   const result = decision?.result || {};
   const approved = result.status === "SANCTIONED";
@@ -27,6 +37,7 @@ export function applicationView(state = {}, decision = {}, previous = {}, progre
     checks: decision?.checks || [],
 
     options: state.quick_replies || [],
+    ui: state.ui || null,
     previousTrace: state.previous_trace || (!state.stage ? previous.previousTrace : []) || [],
     trace: decision?.trace || [],
     offer: state.stage === "COUNTER_OFFER" || (!state.stage && decision?.counter_offer),

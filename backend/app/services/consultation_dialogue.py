@@ -55,7 +55,8 @@ class ConsultationDialogue:
                 f"and increases total interest by ₹{long['interest'] - short['interest']:,.2f} before fees "
                 f"compared with {short['months']} months.")
 
-    def respond(self, state, updates, applying, wants_help, budget, obligations, words):
+    def respond(self, state, updates, applying, wants_help, budget, obligations, words,
+                *, selected_existing_quote=False):
         memory = DialogueMemory(state)
 
         def respond(reply):
@@ -86,6 +87,8 @@ class ConsultationDialogue:
             memory.ask(None)
             shortest = recommendation.shortest_affordable
             ceiling = recommendation.budget
+            already_shown = (state.get("comparison_amount") == amount and
+                             state.get("comparison_months") == list(recommendation.months))
             memory.remember_quotes(amount, recommendation.months)
             if state.get("target_emi") is not None and state.get("monthly_income") is not None:
                 basis = "the lower of your EMI budget and half your stated income after existing obligations"
@@ -97,7 +100,7 @@ class ConsultationDialogue:
             else:
                 advice = f"A term of {shortest} months is the shortest available within {basis} of ₹{ceiling:,.2f}."
                 question = "Would you prefer that term or a lower monthly payment?"
-            cards = [self.repayment_card(amount, n) for n in recommendation.months]
+            cards = [] if already_shown else [self.repayment_card(amount, n) for n in recommendation.months]
             return dict(respond(f"{advice} {question}"), sales_advice=advice, repayment_cards=cards)
         if months:
             memory.ask(None)
@@ -109,7 +112,8 @@ class ConsultationDialogue:
                 memory.ask("application")
                 return dict(respond(f"I’ve selected {months} months at ₹{state['estimated_emi']:,.2f} per month. "
                                     "Shall I check which offer you qualify for?"),
-                            repayment_cards=[self.repayment_card(amount, months)])
+                            repayment_cards=[] if selected_existing_quote else [self.repayment_card(amount, months)],
+                            structured_reply=selected_existing_quote)
         if not updates and not applying and budget is None and obligations is None and (months or state.get("comparison_months")):
             return respond("Your repayment options are saved. You can select a term, ask a question or compare different terms.")
         memory.remember_quotes(amount, choices)
@@ -120,5 +124,5 @@ class ConsultationDialogue:
             guidance += f"Even the longest term exceeds your estimated monthly budget of ₹{recommendation.budget:,.2f}. "
         cards = [self.repayment_card(amount, n) for n in choices]
         return dict(respond(pitch + guidance + self._fees(amount) +
-                            " Would you prefer a lower monthly EMI or a shorter repayment period?"),
+                            " Which option would you like to use? You can also enter a custom tenure or ask for help deciding."),
                     repayment_cards=cards)

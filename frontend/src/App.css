@@ -244,6 +244,128 @@ h2 {
   background: var(--button);
   text-align: left;
 }
+.repayment-option {
+  margin-top: 8px;
+  overflow: hidden;
+}
+.repayment-option.selectable {
+  border-color: #668ca5;
+}
+.repayment-choice,
+.repayment-details {
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  padding: 14px 16px;
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+}
+.repayment-choice:hover:not(:disabled),
+.repayment-choice:focus-visible {
+  background: var(--wash);
+}
+.repayment-choice:focus-visible {
+  outline-offset: -3px;
+}
+.quote-title {
+  color: var(--navy);
+  font-weight: 650;
+}
+.quote-title > span,
+.quote-amount,
+.quote-cost {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 450;
+}
+.quote-emi {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+.quote-emi strong {
+  font-variant-numeric: tabular-nums;
+}
+.quote-select {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 8px;
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+  color: var(--navy);
+  font-size: 12px;
+  font-weight: 650;
+}
+.dialogue-input {
+  margin: 14px 0 0;
+  padding: 16px;
+  max-width: 540px;
+}
+.input-mode,
+.dialogue-input-row,
+.dialogue-input-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.input-mode {
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.input-mode button {
+  background: var(--paper);
+  color: var(--navy);
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.input-mode button[aria-pressed="true"] {
+  background: var(--wash);
+  border-color: #668ca5;
+  font-weight: 650;
+}
+.dialogue-input label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.dialogue-input-row {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 11px;
+  background: var(--paper);
+}
+.dialogue-input-row input {
+  min-width: 0;
+  width: 100%;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  padding: 10px 0;
+  font-size: 15px;
+}
+.currency-prefix {
+  color: var(--sub);
+  font-weight: 450;
+}
+.dialogue-input-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.dialogue-input-actions button[type="submit"] {
+  background: var(--button);
+  color: white;
+  border: 1px solid transparent;
+  padding: 9px 13px;
+  font-size: 13px;
+}
 .working {
   font-size: 13px;
   color: var(--sub);

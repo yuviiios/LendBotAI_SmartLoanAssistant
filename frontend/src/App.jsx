@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import ApplicationPanel from "./ApplicationPanel";
-import { applicationView } from "./applicationView";
+import { applicationView, currentQuoteIndex } from "./applicationView";
+import { ChatControlInput, RepaymentCard } from "./ChatControls";
 import "./App.css";
 
 const configuredApi = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
@@ -76,6 +77,8 @@ function App() {
   const revision = useRef(0);
   const sending = useRef(false);
   const messagesEndRef = useRef(null);
+  const activeQuoteRef = useRef(null);
+  const [customInput, setCustomInput] = useState(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -85,7 +88,7 @@ function App() {
   useEffect(() => {
     const feed = messagesEndRef.current?.parentElement;
     if (feed) feed.scrollTop = feed.scrollHeight;
-  }, [messages, isLoading]);
+  }, [messages, isLoading, customInput]);
 
   const restore = useCallback((data) => {
     revision.current = data.revision;
@@ -178,6 +181,7 @@ function App() {
   async function sendMessage(message = input) {
     if (!message.trim() || isLoading || sending.current) return;
     sending.current = true;
+    setCustomInput(null);
 
     const userMessage = { role: "user", text: message };
 
@@ -256,6 +260,7 @@ function App() {
     setAccessError("");
     setInput("");
     setApiUrl(defaultApi);
+    setCustomInput(null);
     sessionStorage.removeItem("lendbot-view-" + sessionId);
     setView(applicationView());
     setMessages([]);
@@ -267,6 +272,11 @@ function App() {
   }
 
   const visibleMessages = messages.filter(msg => msg.role !== "user" || !privateReceipt.test(msg.text));
+  const repaymentChoices = view.ui?.repayment_choices;
+  const activeQuoteIndex = currentQuoteIndex(visibleMessages, repaymentChoices);
+  const dialogueActions = view.ui?.actions ?? view.options.map(label => ({ kind: "message", label, message: label }));
+  const unmatchedChoices = activeQuoteIndex === -1 ? repaymentChoices?.months || [] : [];
+  const inputKind = customInput || view.ui?.input;
 
   return (
     <>
@@ -361,7 +371,7 @@ function App() {
                 </div>
               )}
               {visibleMessages.map((msg, i) => (
-                <div key={i} className={"message " + msg.role}>
+                <div key={i} className={"message " + msg.role} ref={i === activeQuoteIndex ? activeQuoteRef : undefined}>
                   <span className="sender">
                     {msg.role === "user" ? "You" : "Lending assistant"}
                   </span>
@@ -369,18 +379,31 @@ function App() {
                    view.reviewDetails && msg.text.startsWith("Application Summary") ? (
                     <ReviewCard details={view.reviewDetails} />
                   ) : <div>{(msg.cards?.length ? msg.text.replace(/,\s*total instalments ₹[\d,.]+, including ₹[\d,.]+ interest before fees\./g, ".") : msg.text).replace(/\*\*(.*?)\*\*/g, "$1")}</div>}
-                  {msg.cards?.map(card => <section className="panel" key={card.months} aria-label="Repayment estimate" style={{padding: "16px", marginTop: "8px"}}>
-                    <strong>{card.months} months · {card.rate}% p.a.</strong>
-                    <p>Monthly EMI ₹{card.emi.toLocaleString("en-IN")}</p>
-                    <small>Total instalments ₹{card.total.toLocaleString("en-IN")} · Interest ₹{card.interest.toLocaleString("en-IN")} before fees</small>
-                  </section>)}
+                  {msg.cards?.map(card => <RepaymentCard key={card.months} card={card}
+                    selectable={!accessError && !view.approved && !view.closed && i === activeQuoteIndex}
+                    disabled={isLoading} onSelect={sendMessage} />)}
                 </div>
               ))}
-              {!accessError && !isLoading && view.options.length > 0 && (
-                <div className="starters" aria-label="Repayment options">
-                  {view.options.map(label =>
-                    <button key={label} onClick={() => sendMessage(label)}>{label}</button>)}
-                </div>
+              {!accessError && !view.approved && !view.closed && !isLoading && (
+                <>
+                  {inputKind && <ChatControlInput key={inputKind} kind={inputKind} onSubmit={sendMessage}
+                    onCancel={customInput ? () => setCustomInput(null) : undefined} disabled={isLoading} />}
+                  {(dialogueActions.length > 0 || unmatchedChoices.length > 0 ||
+                    (activeQuoteIndex >= 0 && activeQuoteIndex !== visibleMessages.length - 1)) &&
+                    <div className="starters" aria-label="Repayment options">
+                      {activeQuoteIndex >= 0 && activeQuoteIndex !== visibleMessages.length - 1 &&
+                        <button onClick={() => {
+                          activeQuoteRef.current?.scrollIntoView({block: "nearest", behavior: "smooth"});
+                          activeQuoteRef.current?.querySelector("button")?.focus({preventScroll: true});
+                        }}>View repayment options</button>}
+                      {unmatchedChoices.map(months =>
+                        <button key={months} onClick={() => sendMessage(months + " months")}>{months} months</button>)}
+                      {dialogueActions.filter(action => !(action.kind === "input" && action.input === customInput))
+                        .map(action => <button key={action.label}
+                          onClick={() => action.kind === "input" ? setCustomInput(action.input) : sendMessage(action.message)}
+                        >{action.label}</button>)}
+                    </div>}
+                </>
               )}
               {!accessError && view.offer && !isLoading && (
                 <>

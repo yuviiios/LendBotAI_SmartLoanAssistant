@@ -248,8 +248,11 @@ class ChatAgent:
 
         if stage in {value[0] for value in DRAFT_FIELDS.values()} | {"CONSULTATION", "HUMAN_REVIEW"}:
             words = message.strip().lower().rstrip(".!")
-            control = (APPLY.fullmatch(words) or CONFIRM.fullmatch(words) or
-                       words in ("resume", "sample customers", "demo customers") or not words)
+            control = (APPLY.fullmatch(words) or CONFIRM.fullmatch(words)
+                       or re.fullmatch(r"\d+\s*months?", words)
+                       or re.fullmatch(r"(?:emi budget|my monthly income is)\s+\d+(?:\.\d+)?", words)
+                       or words in ("resume", "sample customers", "demo customers", "help me decide", "compare options",
+                                    "loan amount", "monthly income", "emi budget") or not words)
             plan = None
             if (stage in ("CONSULTATION", "HUMAN_REVIEW", "COLLECT_LOAN", "COLLECT_INCOME", "COLLECT_TENURE")
                     and not control and state.get("editing") not in ("pan", "phone", "address", "name", "purpose")):
@@ -789,6 +792,12 @@ class ChatAgent:
             state["target_emi"] = budget
         if obligations is not None and not hypothetical:
             state["existing_obligations"] = obligations
+        selected_existing_quote = (
+            stage == "CONSULTATION"
+            and selected_quote_amount is not None
+            and updates.get("tenure_months") in state.get("comparison_months", [])
+            and updates.get("loan_amount") == selected_quote_amount
+        )
         financial_change = any(state.get(key) != value for key, value in updates.items()
                                if key in ("loan_amount", "tenure_months", "monthly_income"))
         if updates:
@@ -804,12 +813,13 @@ class ChatAgent:
             state.update(updates)
             state.pop("editing", None)
             memory.clear_confirmation()
-        if financial_change or applying:
+        if financial_change or applying or selected_existing_quote:
             memory.clear_quotes()
             if memory.pending == "clarify_amount":
                 memory.ask(None)
         if stage == "CONSULTATION" and state.get("journey") != "preset" and not applying:
-            return self.consultation.respond(state, updates, applying, wants_help, budget, obligations, words)
+            return self.consultation.respond(state, updates, applying, wants_help, budget, obligations, words,
+                                             selected_existing_quote=selected_existing_quote)
         if state.get("loan_amount") and state.get("tenure_months"):
             self.consultation._update_estimate(state)
         if applying and stage == "CONSULTATION":

@@ -175,6 +175,55 @@ def test_pending_budget_survives_an_information_question(turn):
     assert result["repayment_cards"][0]["months"] == 30
 
 
+def test_ui_actions_follow_quote_budget_and_application_state(turn):
+    first = turn("I need 3 lakh")
+    ui = first["state"]["ui"]
+    assert ui["repayment_choices"]["months"] == [card["months"] for card in first["repayment_cards"]]
+    assert [action["label"] for action in ui["actions"]] == ["Help me decide", "Enter custom tenure"]
+    help_reply = turn("Help me decide")
+    assert help_reply["state"]["ui"]["input"] == "affordability"
+    assert help_reply["repayment_cards"] == []
+    assert all(action["label"] != "Help me decide" for action in help_reply["state"]["ui"]["actions"])
+    quote = turn("EMI budget 12000")
+    assert quote["state"]["ui"]["input"] is None
+    assert quote["repayment_cards"][0]["months"] == 30
+    selected = turn("30 months")
+    assert selected["state"]["tenure_months"] == 30
+    assert selected["repayment_cards"] == []
+    assert selected["state"]["ui"]["repayment_choices"] is None
+    assert "11,909.51" in selected["reply"]
+    assert any(action.get("message") == "Start application" for action in selected["state"]["ui"]["actions"])
+    application = turn("Start application")
+    assert application["state"]["ui"]["actions"] == []
+    assert application["state"]["ui"]["input"] is None
+
+
+def test_help_with_unchanged_known_income_reuses_existing_options(turn):
+    turn("My salary is 100000")
+    first = turn("I need 15 lakh")
+    help_reply = turn("Help me decide")
+    assert help_reply["repayment_cards"] == []
+    assert help_reply["state"]["ui"]["repayment_choices"] == first["state"]["ui"]["repayment_choices"]
+    assert "shortest available" in help_reply["reply"]
+
+
+@pytest.mark.asyncio
+async def test_structured_ui_controls_do_not_depend_on_model_classification():
+    from app.agents.chat_agent import ChatAgent
+    from app.dependencies import get_master_agent
+
+    def unexpected(**kwargs):
+        pytest.fail("A structured UI choice was sent to the model planner")
+
+    agent = ChatAgent(get_master_agent(), SimpleNamespace(configured=True, plan_tool=unexpected))
+    state = {"stage": "CONSULTATION", "loan_amount": 300000, "dialogue": {"pending": "budget"}}
+    quote = await agent.handle_message("EMI budget 12000", state)
+    assert quote["repayment_cards"][0]["months"] == 30
+    selected = await agent.handle_message("30 months", state)
+    assert selected["state"]["tenure_months"] == 30
+    assert selected["repayment_cards"] == []
+
+
 def test_hinglish_budget_is_an_advisory_constraint(turn):
     turn("I need 2 lakh")
     result = turn("EMI 8k se kam rakhna")
