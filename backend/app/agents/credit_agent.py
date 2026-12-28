@@ -10,6 +10,9 @@ class CreditAgent:
     async def fetch_credit_score(self, pan: str) -> int | None:
         return await self.credit_score_service.get_score(pan)
 
+    async def fetch_offer_limit(self, pan: str) -> int | None:
+        return await self.credit_score_service.get_limit(pan)
+
     def calculate_emi(self, loan_amount: float, roi: float, tenure_months: int) -> float:
         from math import isfinite
         if not isfinite(loan_amount) or loan_amount <= 0 or not isfinite(roi) or not 0 <= roi <= 100:

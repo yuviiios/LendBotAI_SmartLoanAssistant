@@ -30,15 +30,19 @@ class KycAgent:
         logger.info("PAN format valid")
         return {"status": "VALID", "pan": pan}
 
-    def verify_contact(self, pan: str, phone: str, address: str) -> bool:
-        record = self.crm_service.fetch_kyc(pan)
+    @staticmethod
+    def contact_matches(record: dict, phone: str, address: str) -> bool:
         digits = re.sub(r"[\s()-]", "", phone).removeprefix("+91")
         def normalize(text):
             return " ".join(text.casefold().split())
         return bool(record.get("phone") == digits and normalize(record.get("address", "")) == normalize(address))
 
-    def verify_kyc(self, pan: str) -> Dict[str, Any]:
-        kyc_data = self.crm_service.fetch_kyc(pan)
+    async def verify_contact(self, pan: str, phone: str, address: str) -> bool:
+        record = await self.crm_service.fetch_kyc(pan)
+        return self.contact_matches(record, phone, address)
+
+    async def verify_kyc(self, pan: str, phone: str | None = None, address: str | None = None) -> Dict[str, Any]:
+        kyc_data = await self.crm_service.fetch_kyc(pan)
 
         if not kyc_data.get("kyc_verified"):
             logger.info("KYC verification failed")
@@ -50,6 +54,10 @@ class KycAgent:
         if missing_docs:
             logger.info("KYC incomplete", missing=missing_docs)
             return {"status": "INCOMPLETE", "missing_documents": missing_docs}
+
+        if phone is not None or address is not None:
+            if not self.contact_matches(kyc_data, phone or "", address or ""):
+                return {"status": "FAILED", "reason": "Phone or address does not match the demo CRM."}
 
         logger.info("KYC verified")
         return {"status": "VERIFIED", "documents": documents}

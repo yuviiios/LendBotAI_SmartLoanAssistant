@@ -27,6 +27,7 @@ logger = StructuredLogger("ChatTurns")
 class ChatRequest(BaseModel):
     profile: SimulationProfile | None = None
     campaign: Literal["education", "travel", "personal loan"] | None = None
+    channel: Literal["ad", "email"] | None = None
     session_id: str = Field(min_length=1, max_length=128)
     revision: int | None = Field(default=None, ge=0)
     message: str = Field(min_length=1, max_length=2000)
@@ -76,8 +77,11 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             state = row["state"]
             before_terms = tuple(state.get(key) for key in ("loan_amount", "tenure_months", "monthly_income"))
             previous_application_id = state.get("application_id")
-            if req.campaign and row["revision"] == 0:
-                state["campaign"] = req.campaign
+            if row["revision"] == 0:
+                if req.campaign:
+                    state["campaign"] = req.campaign
+                if req.channel:
+                    state["channel"] = req.channel
             # Replaying a confirmed turn after a crash reopens the same application.
             state.setdefault("submission_key", str(uuid5(NAMESPACE_URL, f"{req.session_id}/{row['revision']}")))
             private_reply = state.get("stage") in ("COLLECT_PHONE", "COLLECT_ADDRESS", "COLLECT_NAME",
@@ -124,15 +128,17 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             cards = result.get("repayment_cards")
             cards = cards or []
             result["repayment_cards"] = cards
-            facts = reply_facts(draft, decision, cards, result.pop("next_required_fields", []), result["reply"])
-            if advice := result.pop("sales_advice", None):
-                facts["claims"]["ADVICE"] = indian_currency_text(advice.rstrip("."))
-                facts["required_claims"].append("ADVICE")
-            prior = [{"role": turn["role"], "content": redact(turn["content"], draft)}
-                     for turn in history[:-2][-6:]]
-            if result.pop("structured_reply", False) or "Application Summary — Please Review" in result["reply"]:
+            fields = result.pop("next_required_fields", [])
+            # Quotes, identity prompts and worker outcomes already contain their
+            # approved wording and next step. Let Gemini plan the conversation,
+            # but never ask it to compose a second answer around those blocks.
+            if (result.pop("structured_reply", False) or cards or decision or fields
+                    or draft.get("stage") != "CONSULTATION"):
                 draft["llm_status"] = "structured_summary"
             else:
+                facts = reply_facts(draft, decision, cards, fields, result["reply"])
+                prior = [{"role": turn["role"], "content": redact(turn["content"], draft)}
+                         for turn in history[:-2][-6:]]
                 result["reply"], draft["llm_status"] = get_chat_agent().llm_service.generate_natural_reply(
                     user_message=redact(content, draft), recent_history=prior,
                     verified_facts=facts, fallback_reply=result["reply"])

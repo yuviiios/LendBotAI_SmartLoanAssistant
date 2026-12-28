@@ -11,7 +11,7 @@ from app.agents.sanction_agent import SanctionAgent
 # Mock Services
 # -----------------------------
 class MockCRMService:
-    def fetch_kyc(self, pan: str):
+    async def fetch_kyc(self, pan: str):
         return {
             "phone": "0000000001", "address": "11 Demo Lane",
             "kyc_verified": True,
@@ -23,6 +23,9 @@ class MockCRMService:
 
 
 class MockCreditScoreService:
+    async def get_limit(self, pan: str) -> int:
+        return 200000
+
     async def get_score(self, pan: str) -> int:
         return 780  # High score for approval
 
@@ -75,7 +78,7 @@ async def test_flow_stops_on_kyc_failure():
     """
 
     class FailedKYCService:
-        def fetch_kyc(self, pan: str):
+        async def fetch_kyc(self, pan: str):
             return {"kyc_verified": False, "documents": {}}
 
     master_agent = MasterAgent(
@@ -102,7 +105,7 @@ async def test_flow_stops_on_credit_rejection():
     Flow should stop at Credit stage if credit rejects.
     """
 
-    class LowScoreService:
+    class LowScoreService(MockCreditScoreService):
         async def get_score(self, pan: str) -> int:
             return 650  # Low score → reject
 

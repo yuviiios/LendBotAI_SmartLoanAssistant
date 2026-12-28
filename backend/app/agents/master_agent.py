@@ -29,19 +29,19 @@ class MasterAgent:
             monthly_income=monthly_income,
         )
 
-    def consult_kyc(self, pan: str) -> Dict[str, Any]:
+    async def consult_kyc(self, pan: str, phone: str, address: str) -> Dict[str, Any]:
         logger.info("KYC agent consulted")
-        return self.kyc_agent.verify_kyc(pan)
+        return await self.kyc_agent.verify_kyc(pan, phone, address)
 
     async def consult_credit(self, pan: str, loan_amount: float, tenure: int) -> dict:
-        customer = find_customer(pan)
         score = await self.credit_agent.fetch_credit_score(pan)
-        if customer is None or score is None:
+        limit = await self.credit_agent.fetch_offer_limit(pan)
+        if limit is None or score is None:
             return {"status": "ESCALATE", "reason_code": "MISSING_RECORD",
                     "reason": "The offer or credit record could not be retrieved."}
         return self.credit_agent.evaluate_eligibility(
             score=score, loan_amount=loan_amount, tenure=tenure,
-            preapproved_limit=customer.preapproved_limit,
+            preapproved_limit=limit,
             annual_rate=self.sales_agent.supported_products["personal_loan"]["interest_rate"],
         )
 

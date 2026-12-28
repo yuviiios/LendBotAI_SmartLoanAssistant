@@ -99,9 +99,12 @@ class ConsultationDialogue:
                 question = "Would you like to compare a smaller amount?"
             else:
                 advice = f"A term of {shortest} months is the shortest available within {basis} of ₹{ceiling:,.2f}."
-                question = "Would you prefer that term or a lower monthly payment?"
+                question = ("Would you prefer that term or a lower monthly payment?"
+                            if shortest < rules["max_tenure"] else "Would you like to use this term?")
             cards = [] if already_shown else [self.repayment_card(amount, n) for n in recommendation.months]
-            return dict(respond(f"{advice} {question}"), sales_advice=advice, repayment_cards=cards)
+            if cards and "loan_amount" in updates:
+                advice += " " + self._fees(amount)
+            return dict(respond(f"{advice} {question}"), structured_reply=True, repayment_cards=cards)
         if months:
             memory.ask(None)
             self._update_estimate(state)
@@ -113,7 +116,7 @@ class ConsultationDialogue:
                 return dict(respond(f"I’ve selected {months} months at ₹{state['estimated_emi']:,.2f} per month. "
                                     "Shall I check which offer you qualify for?"),
                             repayment_cards=[] if selected_existing_quote else [self.repayment_card(amount, months)],
-                            structured_reply=selected_existing_quote)
+                            structured_reply=True)
         if not updates and not applying and budget is None and obligations is None and (months or state.get("comparison_months")):
             return respond("Your repayment options are saved. You can select a term, ask a question or compare different terms.")
         memory.remember_quotes(amount, choices)
@@ -124,5 +127,5 @@ class ConsultationDialogue:
             guidance += f"Even the longest term exceeds your estimated monthly budget of ₹{recommendation.budget:,.2f}. "
         cards = [self.repayment_card(amount, n) for n in choices]
         return dict(respond(pitch + guidance + self._fees(amount) +
-                            " Which option would you like to use? You can also enter a custom tenure or ask for help deciding."),
-                    repayment_cards=cards)
+                            " Which option would you like to use?"),
+                    repayment_cards=cards, structured_reply=True)

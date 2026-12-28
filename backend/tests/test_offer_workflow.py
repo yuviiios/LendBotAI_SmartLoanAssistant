@@ -93,3 +93,28 @@ def test_salary_counter_offer_respects_verified_ceiling(ceiling, offered_amount)
         assert calculate_emi(offered_amount, 14, offer["tenure_months"] - 1) > ceiling
     else:
         assert calculate_emi(offered_amount + 1, 14, offer["tenure_months"]) > ceiling
+
+
+@pytest.mark.asyncio
+async def test_workers_use_mock_api_and_stop_before_bureau_on_failed_kyc(monkeypatch):
+    import httpx
+
+    calls = []
+    original = httpx.ASGITransport.handle_async_request
+
+    async def record(transport, request):
+        calls.append(request.url.path)
+        return await original(transport, request)
+
+    monkeypatch.setattr(httpx.ASGITransport, "handle_async_request", record)
+    master = get_master_agent()
+    fields = dict(pan="ABCDE1234F", phone="0000000001", monthly_income=60000,
+                  loan_amount=100000, tenure_months=24)
+    failure = await master.process_loan_application(address="Wrong address", **fields)
+    assert failure["trace"] == ["SALES", "KYC"]
+    assert calls == ["/api/mock/crm/ABCDE1234F"]
+    calls.clear()
+    approval = await master.process_loan_application(address="11 Demo Lane", **fields)
+    assert approval["trace"] == ["SALES", "KYC", "CREDIT", "SANCTION"]
+    assert calls == [f"/api/mock/{system}/ABCDE1234F" for system in ("crm", "bureau", "offers")]
+    assert approval["checks"][0]["sources"] == ["bureau", "offers"]

@@ -1,17 +1,10 @@
 from app.services.customer_directory import find_customer, customers_by_pan
+from app.services.mock_client import read_mock
 
 
 class CRMService:
-    def fetch_kyc(self, pan: str) -> dict:
-        customer = find_customer(pan)
-        if customer is None:
-            return {"kyc_verified": False, "documents": {}}
-        return {
-            "phone": customer.phone, "address": customer.address,
-            "customer_id": customer.customer_id,
-            "kyc_verified": True,
-            "documents": {"aadhaar": True},
-        }
+    async def fetch_kyc(self, pan: str) -> dict:
+        return await read_mock("crm", pan) or {"kyc_verified": False, "documents": {}}
 
     def lookup_by_identifier(self, identifier: str) -> dict | None:
         """Look up a customer by phone number or PAN and return their CRM profile."""

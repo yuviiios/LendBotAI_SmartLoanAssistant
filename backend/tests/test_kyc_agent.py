@@ -1,3 +1,5 @@
+import pytest
+
 from app.agents.kyc_agent import KycAgent
 
 
@@ -5,7 +7,7 @@ from app.agents.kyc_agent import KycAgent
 # Mock CRM Service
 # -----------------------------
 class MockCRMService:
-    def fetch_kyc(self, pan: str):
+    async def fetch_kyc(self, pan: str):
         mock_data = {
             "VALID1234P": {
                 "kyc_verified": True,
@@ -32,27 +34,30 @@ class MockCRMService:
 # -----------------------------
 # Tests
 # -----------------------------
-def test_kyc_verified_and_complete():
+@pytest.mark.asyncio
+async def test_kyc_verified_and_complete():
     agent = KycAgent(MockCRMService())
 
-    result = agent.verify_kyc("VALID1234P")
+    result = await agent.verify_kyc("VALID1234P")
 
     assert result["status"] == "VERIFIED"
     assert result["documents"]["aadhaar"] is True
 
 
-def test_kyc_not_verified():
+@pytest.mark.asyncio
+async def test_kyc_not_verified():
     agent = KycAgent(MockCRMService())
 
-    result = agent.verify_kyc("NOKYC9999X")
+    result = await agent.verify_kyc("NOKYC9999X")
 
     assert result["status"] == "FAILED"
     assert "reason" in result
 
 
-def test_kyc_missing_documents():
+@pytest.mark.asyncio
+async def test_kyc_missing_documents():
     agent = KycAgent(MockCRMService())
 
-    result = agent.verify_kyc("MISSINGDOC1")
+    result = await agent.verify_kyc("MISSINGDOC1")
 
     assert result["status"] == "VERIFIED"  # Salary evidence belongs to underwriting.

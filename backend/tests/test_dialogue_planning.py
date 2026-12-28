@@ -273,3 +273,33 @@ async def test_product_question_is_answered_without_advancing_document_hold():
     assert "Allowed after" in response["reply"]
     assert "salary slip" in response["reply"]
     assert state["stage"] == "AWAITING_SALARY_SLIP"
+
+
+def test_rate_and_budget_in_one_conversation_use_a_single_quote_set(turn, monkeypatch):
+    from app.dependencies import get_llm_service
+
+    # The model must not rewrite a completed product answer or a quote.
+    def broken_rewrite(**kwargs):
+        pytest.fail("The verified reply was sent to the model a second time")
+
+    monkeypatch.setattr(get_llm_service(), "generate_natural_reply", broken_rewrite)
+    rate = turn("What is the interest rate?")
+    assert rate["reply"] == "The annual interest rate is 14% p.a."
+    result = turn("I need 1 lakh for education. Can I keep the EMI under 5000?")
+    assert result["state"]["loan_amount"] == 100000
+    assert result["reply"].count("?") == 1
+    assert result["reply"].count("5,000") == 1
+    assert [card["months"] for card in result["repayment_cards"]] == [23, 42, 60]
+    assert result["repayment_cards"][0]["emi"] == 4982.38
+    assert all(card["emi"] < 5000 for card in result["repayment_cards"])
+    assert result["state"]["ui"]["repayment_choices"]["months"] == [23, 42, 60]
+
+
+def test_rate_negotiation_explains_tradeoff_without_changing_draft(turn):
+    turn("I need 1 lakh")
+    turn("24 months")
+    reply = turn("Can you lower the interest rate?")
+    assert "fixed at 14%" in reply["reply"]
+    assert "saves" in reply["reply"]
+    assert reply["state"]["tenure_months"] == 24
+    assert reply["state"]["loan_amount"] == 100000

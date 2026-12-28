@@ -45,11 +45,8 @@ def compile_workflow(master):
         return {"trace": ["SALES"], "stage": "SALES", "result": master.consult_sales(
             s["loan_amount"], s["tenure_months"], s["monthly_income"])}
 
-    def kyc(s):
-        result = master.consult_kyc(s["pan"])
-        if result["status"] == "VERIFIED" and not master.kyc_agent.verify_contact(
-                s["pan"], s.get("phone", ""), s.get("address", "")):
-            result = {"status": "FAILED", "reason": "Phone or address does not match the demo CRM."}
+    async def kyc(s):
+        result = await master.consult_kyc(s["pan"], s.get("phone", ""), s.get("address", ""))
         return {"trace": ["KYC"], "stage": "KYC", "result": result}
 
     async def credit(s):
@@ -62,8 +59,10 @@ def compile_workflow(master):
         else:
             decision = await master.consult_credit(s["pan"], s["loan_amount"], s["tenure_months"])
         check = {key: decision[key] for key in (
-            "status", "reason", "score", "emi", "loan_amount", "tenure",
+            "status", "reason", "reason_code", "score", "emi", "loan_amount", "tenure",
             "annual_rate", "preapproved_limit") if key in decision}
+        if "previous_credit" not in s and "score" in check:
+            check["sources"] = ["bureau", "offers"]
         if "verified_salary" in s:
             check["salary_ceiling"] = s["verified_salary"] / 2
         if "salary_ceiling" in check:

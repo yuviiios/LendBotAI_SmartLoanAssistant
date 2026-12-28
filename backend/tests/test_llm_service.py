@@ -214,3 +214,17 @@ def test_unavailable_gemini_model_uses_deterministic_reply():
     )
     assert reply == "Confirm these terms."
     assert status.startswith("fallback_error")
+
+
+@pytest.mark.parametrize("template", [
+    "Our [[GUIDANCE]] helps us determine the terms.",
+    "[[GUIDANCE]].",
+    "Welcome. Welcome. [[GUIDANCE]]",
+    "Welcome. [[GUIDANCE]] How much would you like to borrow? How much can you pay?",
+])
+def test_rejects_broken_or_repeated_rendered_sentences(template):
+    from app.services.llm_service import validate_natural_reply
+
+    facts = {"claims": {"GUIDANCE": "The annual interest rate is 14% p.a."}, "required_claims": ["GUIDANCE"]}
+    assert validate_natural_reply(template, facts) is None
+    assert validate_natural_reply("[[GUIDANCE]]", facts) == facts["claims"]["GUIDANCE"]
