@@ -27,14 +27,19 @@ export function applicationView(state = {}, decision = {}, previous = {}, progre
           : backendStage ? 0 : previous.stage || 0);
   return {
     stage,
-    agent: approved ? "Sanction agent — completed" : closed ? "Application closed"
-      : result.status === "HOLD" ? "Underwriting agent — awaiting salary slip"
-      : state.stage === "COUNTER_OFFER" ? "Sales agent — reviewing revised terms"
-      : declined ? "Underwriting outcome available"
+    agent: approved ? "Sanction · PDF ready"
+      : closed ? "Application closed"
+      : result.status === "HOLD" ? "Underwriting · awaiting salary slip"
+      : state.stage === "COUNTER_OFFER" ? "Sales · revised terms available"
+      : declined ? (decision.stage === "KYC" ? "Verification stopped" : "Underwriting · decision recorded")
       : ["COLLECT_PHONE", "COLLECT_ADDRESS", "KYC"].includes(backendStage)
-        ? "Verification agent — awaiting registered details"
-        : "Sales agent — discussing your loan",
-    checks: decision?.checks || [],
+        ? "Verification · awaiting registered details"
+        : state.stage === "HUMAN_REVIEW" ? "Sales · awaiting your confirmation"
+        : "Sales · comparing loan terms",
+    campaign: state.campaign,
+    channel: state.channel,
+    checks: [...(state.previous_checks || []), ...(decision?.checks || [])],
+    reason: result.reason,
 
     options: state.quick_replies || [],
     ui: state.ui || null,
@@ -59,7 +64,7 @@ export function applicationView(state = {}, decision = {}, previous = {}, progre
           : result.status === "HOLD"
             ? "Salary slip required"
           : "In progress"),
-    limit: result.preapproved_limit ?? (approved ? previous.limit : null),
+    limit: result.preapproved_limit ?? (approved ? decision?.checks?.at(-1)?.preapproved_limit ?? previous.limit : null),
     score: result.score ?? result.approved_score,
     emi: result.emi ?? result.approved_emi ?? state.estimated_emi,
     amount:

@@ -56,6 +56,20 @@ class SalesAgent:
                 "debt consolidation": "For consolidation, compare total interest and fees with the debts you would repay. ",
                 "education": "For course fees, consider which monthly payment fits alongside your other expenses. "}.get(purpose, "")
 
+    def discuss_rate(self, amount, calculate_emi):
+        rules = self.supported_products["personal_loan"]
+        rate = rules["interest_rate"]
+        reply = f"The annual rate is fixed at {rate}% for this offer."
+        if not amount:
+            return reply + " How much would you like to borrow? I can compare ways to reduce total interest."
+        short, long = rules["min_tenure"], rules["max_tenure"]
+        short_emi = calculate_emi(amount, rate, short)
+        long_emi = calculate_emi(amount, rate, long)
+        saved = long_emi * long - short_emi * short
+        return (f"{reply} Over {short} months, the EMI would be ₹{short_emi:,.2f}. "
+                f"That saves ₹{saved:,.2f} in interest compared with {long} months at ₹{long_emi:,.2f} per month. "
+                "Would you prefer lower total interest or a smaller monthly payment?")
+
     def counter_offer(self, credit, calculate_emi):
         """Offer revised terms only after an eligible bureau result."""
         reason = credit.get("reason_code")

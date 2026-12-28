@@ -48,7 +48,8 @@ def safe_history(history, state):
 
 def public_state(state):
     view = {key: state[key] for key in ("stage", "editing", "loan_amount", "tenure_months",
-            "estimated_emi", "annual_rate", "decision", "comparison_months", "previous_trace") if key in state}
+            "estimated_emi", "annual_rate", "decision", "comparison_months", "previous_trace",
+            "previous_checks", "campaign", "channel") if key in state}
     view["quick_replies"] = []
     if state.get("stage") == "HUMAN_REVIEW" and not state.get("editing") and state.get("application_review"):
         view["application_review"] = state["application_review"]
@@ -80,6 +81,8 @@ def application_progress(state, decision=None):
         return {"stage": 0, "status": "Closed"}
     if stage == "AWAITING_SALARY_SLIP" or status == "HOLD":
         return {"stage": 2, "status": "Salary slip required"}
+    if status in ("FAILED", "INCOMPLETE") and decision.get("stage") == "KYC":
+        return {"stage": 1, "status": "Verification stopped"}
     if stage in ("CREDIT", "SALES_REVIEW", "COUNTER_OFFER", "DONE", "REJECTED_LOW_SCORE"):
         return {"stage": 2, "status": "Review outcome" if status in ("REJECT", "FAILED", "ESCALATE") else "In progress"}
     if stage in ("KYC", "COLLECT_PHONE", "COLLECT_ADDRESS", "PROCESSING"):

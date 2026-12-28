@@ -87,6 +87,10 @@ test("low score rejection", async ({page}) => {
   await apply(page, {pan: "LOWSC0000X", amount: "100000", phone: "0000000003",
     address: "7 Model Street", expected: "below 700"});
   await expect(page.getByRole("link", {name: "Download Letter"})).toHaveCount(0);
+  await expect(page.locator(".handoff")).toContainText("Underwriting");
+  await page.locator(".agent-trace summary").click();
+  await expect(page.locator(".agent-trace")).toContainText("Credit score below 700");
+  await expect(page.locator(".agent-trace")).not.toContainText("Sanction letter generated");
 });
 
 test("changing tenure survives refresh and updates the progress panel", async ({ page }) => {
@@ -150,6 +154,16 @@ test("an over-limit request returns to sales and reaches a verified PDF", async 
   expect((await pdf.body()).subarray(0,5).toString()).toBe("%PDF-");
   await page.locator("summary").filter({hasText:"Agent trace"}).click();
   await expect(page.getByText("Verification matched the salary slip")).toBeVisible();
+  const trace = page.locator(".agent-trace");
+  await expect(trace).toContainText("Master Agent closed the application");
+  await expect(trace).toContainText("Sales proposed revised terms");
+  await expect(trace).toContainText("Mock credit bureau and offer mart checked");
+  await expect(trace.getByLabel("Underwriting calculation")).toHaveCount(3);
+  await expect(trace).toContainText("Half of verified salary is ₹30,000");
+  await page.reload();
+  await trace.locator("summary").click();
+  await expect(trace.getByLabel("Underwriting calculation")).toHaveCount(3);
+  await expect(trace).toContainText("Sanction letter generated");
   if (process.env.RECORD_DEMO) {
     await page.waitForTimeout(3000);
     const download = page.waitForEvent("download");
@@ -303,4 +317,52 @@ test("repayment controls adapt to custom tenure and application progression", as
   await expect(page.locator(".message.bot").last()).toContainText("income");
   await expect(page.getByRole("button", {name: "Enter custom tenure"})).toHaveCount(0);
   await expect(page.getByRole("button", {name: "42 months", exact: true})).toHaveCount(0);
+});
+
+test("cold startup retries the same chat through a timeout and a loading page", async ({page}) => {
+  const sessions = [];
+  await page.route("**/api/chat/*", route => {
+    sessions.push(route.request().url());
+    if (sessions.length === 1) return route.abort("timedout");
+    if (sessions.length === 2) return route.fulfill({contentType: "text/html", body: "Starting up"});
+    return route.continue();
+  });
+  await page.goto("/?utm_medium=email&utm_campaign=education");
+  await expect(page.getByRole("status")).toContainText("Reconnecting automatically");
+  await expect(page.getByRole("textbox", {name: "Your message"})).toBeEnabled({timeout: 12000});
+  expect(sessions).toHaveLength(3);
+  expect(new Set(sessions).size).toBe(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("heading", {name: "Planning for course fees?"})).toBeVisible();
+  await say(page, "Hello", "education");
+  await page.reload();
+  await page.locator(".agent-trace summary").click();
+  await expect(page.locator(".agent-trace")).toContainText("Marketing email · education");
+});
+
+test("manual reconnect restores the saved conversation when startup retries run out", async ({page}) => {
+  await page.goto("/");
+  await say(page, "Need 2 lakh", "Monthly EMI");
+  await page.route("**/api/chat/*", route => route.fulfill({status: 503}));
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("Try reconnecting", {timeout: 12000});
+  await page.unroute("**/api/chat/*");
+  await page.getByRole("button", {name: "Reconnect"}).click();
+  await expect(page.getByRole("log")).toContainText("Need 2 lakh");
+  await expect(page.getByRole("textbox", {name: "Your message"})).toBeEnabled();
+});
+
+test("rate and budget answers show a single set of affordable quotes", async ({page}) => {
+  await page.goto("/?campaign=education&source=ad");
+  await page.getByRole("button", {name: "Check interest rates"}).click();
+  const reply = page.locator(".message.bot").last();
+  await expect(reply).toHaveText("Lending assistantThe annual interest rate is 14% p.a.");
+  await say(page, "I need 1 lakh for education. Can I keep the EMI under 5000?", "shortest available");
+  await expect(reply.getByLabel("Repayment estimate")).toHaveCount(3);
+  await expect(reply.getByRole("button", {name: "23 months"})).toContainText("4,982.38");
+  await expect(reply.locator("div").first()).toContainText("processing fee");
+  expect((await reply.innerText()).match(/processing fee/g)).toHaveLength(1);
+  await expect(page.locator(".handoff")).toContainText("Master Agent");
+  await page.locator(".agent-trace summary").click();
+  await expect(page.locator(".agent-trace")).toContainText("Digital ad · education");
 });

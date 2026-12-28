@@ -1,29 +1,70 @@
 const currency = (value) =>
   "₹" + Number(value).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const stages = [
-  "Loan consultation",
-  "KYC verification",
+  "Sales · Loan consultation",
+  "Verification · KYC",
   "Underwriting",
-  "Sanction letter",
+  "Sanction · Letter",
 ];
 const descriptions = [
-  "Discuss your needs and terms",
-  "Confirm your registered details",
-  "Review eligibility and income",
-  "Receive your approval document",
+  "Compare loan amounts, rates and EMIs",
+  "Match phone and address with the demo CRM",
+  "Check the bureau score and offer limit",
+  "Generate the approved PDF",
 ];
 
 const workerLabels = {
   REVISED_TERMS: "Customer reopened review with revised terms",
-  SALES: "Sales checked the requested terms",
-  KYC: "Verification checked CRM details",
+  SALES: "Sales checked the requested amount and tenure",
+  KYC: "Verification checked the demo CRM",
   CREDIT: "Underwriting evaluated the request",
-  SALES_REVIEW: "Sales reviewed alternative terms",
+  SALES_REVIEW: "Sales proposed revised terms for your review",
   SALARY_VERIFIED: "Verification matched the salary slip",
   SANCTION: "Sanction letter generated",
 };
 
-export default function ApplicationPanel({ view }) {
+function UnderwritingCheck({ check }) {
+  return (
+    <section aria-label="Underwriting calculation">
+      {check.sources?.includes("bureau") && <p>Mock credit bureau and offer mart checked.</p>}
+      {check.score != null && <p>Score {check.score} / 900 · Minimum 700</p>}
+      {check.preapproved_limit != null && <p>Requested {currency(check.loan_amount)} · Limit {currency(check.preapproved_limit)} · Maximum {currency(check.preapproved_limit * 2)}</p>}
+      {check.emi != null && <p>EMI {currency(check.emi)} over {check.tenure} months at {check.annual_rate}% p.a.</p>}
+      {check.salary_ceiling != null && <p>Half of verified salary is {currency(check.salary_ceiling)}. The EMI must be at or below this amount.</p>}
+      <p><strong>{check.reason}</strong></p>
+    </section>
+  );
+}
+
+function AgentTrace({ view, source, topic }) {
+  const steps = [...view.previousTrace, ...view.trace];
+  let creditIndex = 0;
+  return (
+    <details className="panel agent-trace">
+      <summary>Agent trace</summary>
+      <p className="trace-origin">
+        {source === "email" ? "Marketing email" : source === "ad" ? "Digital ad" : "Web chat"}
+        {topic && ` · ${topic}`}
+      </p>
+      <ol>
+        <li>Master Agent opened the conversation with Sales.</li>
+        {steps.map((step, index) => {
+          const check = step === "CREDIT" ? view.checks[creditIndex++] : null;
+          const failedKyc = step === "KYC" && view.declined && index === steps.length - 1;
+          return (
+            <li key={index}>
+              {failedKyc ? `Verification stopped. ${view.reason || "Details could not be verified."}` : workerLabels[step] || step}
+              {check && <UnderwritingCheck check={check} />}
+            </li>
+          );
+        })}
+        {view.approved && <li>Master Agent closed the application and shared your PDF.</li>}
+      </ol>
+    </details>
+  );
+}
+
+export default function ApplicationPanel({ view, source, topic }) {
   const {
     stage,
     approved,
@@ -47,6 +88,9 @@ export default function ApplicationPanel({ view }) {
           <h2>Application progress</h2>
           <span className="counter">{Math.min(stage + 1, 4)} / 4</span>
         </div>
+        <p className="handoff" aria-live="polite">
+          <strong>Master Agent</strong> <span aria-hidden="true">→</span> {view.agent}
+        </p>
         <ol>
           {stages.map((label, i) => {
             const complete = approved || i < stage,
@@ -63,7 +107,7 @@ export default function ApplicationPanel({ view }) {
                 <div>
                   <strong>{label}</strong>
                   <small>
-                    {current && (closed || declined)
+                    {current && (closed || declined || view.status === "Salary slip required")
                       ? view.status
                       : descriptions[i]}
                   </small>
@@ -73,45 +117,26 @@ export default function ApplicationPanel({ view }) {
           })}
         </ol>
       </section>
-      {(
-        <details className="panel agent-trace">
-          <summary>Agent trace</summary>
-          <p role="status">{view.agent}</p>
-          {view.checks.map((check, index) => (
-            <section key={index} aria-label="Underwriting calculation">
-              <p>{check.reason}</p>
-              {check.score != null && <p>Credit score {check.score} / 900. Required minimum 700.</p>}
-              {check.preapproved_limit != null && <p>Requested {currency(check.loan_amount)}.
-                Pre-approved limit {currency(check.preapproved_limit)}.
-                Maximum with salary verification {currency(check.preapproved_limit * 2)}.</p>}
-              {check.emi != null && <p>EMI {currency(check.emi)} for {check.tenure} months at {check.annual_rate}% annually.
-                Monthly rate = annual rate / 1200.
-                EMI = principal * monthly rate / (1 - (1 + monthly rate) raised to -months).
-                At zero interest, EMI = principal / months.</p>}
-              {check.salary_ceiling != null && <p>50% of verified monthly salary = {currency(check.salary_ceiling)}.
-                EMI must be at or below this amount.</p>}
-            </section>
-          ))}
-          <ol>{[...view.previousTrace, ...view.trace].map((step, i) => <li key={i}>{workerLabels[step] || step}</li>)}</ol>
-        </details>
-      )}
+      <AgentTrace view={view} source={source} topic={topic} />
       <section className="terms" aria-label="Loan terms">
         <div className="terms-title">
           <span className="small-label">
-            {limit
-              ? "YOUR PRE-APPROVED LIMIT"
-              : approved
-                ? "APPROVED AMOUNT"
+            {approved
+              ? "APPROVED AMOUNT"
+              : limit
+                ? "YOUR PRE-APPROVED LIMIT"
                 : amount
                   ? "REQUESTED AMOUNT"
                   : "PERSONAL LOAN"}
           </span>
           <strong>
-            {limit
-              ? currency(limit)
-              : amount
-                ? currency(amount)
-                : "₹50,000 – ₹20 lakh"}
+            {approved
+              ? currency(amount)
+              : limit
+                ? currency(limit)
+                : amount
+                  ? currency(amount)
+                  : "₹50,000 – ₹20 lakh"}
           </strong>
           {!limit && !amount && <small>Product amount range</small>}
         </div>
@@ -136,6 +161,12 @@ export default function ApplicationPanel({ view }) {
               <>
                 <dt>Status</dt>
                 <dd className="success">Approved</dd>
+              </>
+            )}
+            {approved && limit != null && (
+              <>
+                <dt>Pre-approved limit</dt>
+                <dd>{currency(limit)}</dd>
               </>
             )}
             {score != null && (

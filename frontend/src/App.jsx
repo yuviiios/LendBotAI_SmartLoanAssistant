@@ -9,6 +9,12 @@ const hostedApi = "https://lendbotai-smartloanassistant.onrender.com";
 const useProxy = import.meta.env.PROD && location.hostname.endsWith(".vercel.app") &&
   (!configuredApi || configuredApi === hostedApi);
 const defaultApi = useProxy ? "" : configuredApi;
+const params = new URLSearchParams(location.search);
+const campaignName = (params.get("campaign") || params.get("utm_campaign") || "").toLowerCase();
+const channelName = (params.get("source") || params.get("utm_medium") || "").toLowerCase();
+const campaign = ["education", "travel", "personal loan"].includes(campaignName) ? campaignName : null;
+const channel = ["email", "newsletter"].includes(channelName) ? "email"
+  : ["ad", "ads", "cpc", "paid", "display"].includes(channelName) ? "ad" : null;
 const unavailable = "This browser can no longer open the saved chat. Select New Chat to continue.";
 
 // Older transcripts retain redaction receipts. Never render those as user messages.
@@ -45,6 +51,37 @@ function fetchWithTimeout(url, options = {}) {
   return fetch(url, { ...options, signal });
 }
 
+async function loadSession(url, signal, onRetry) {
+  // Only retry the read. A timed-out submission may already have been committed.
+  for (const delay of [1000, 3000, 0]) {
+    try {
+      const response = await fetchWithTimeout(url, { signal, credentials: "include" });
+      if (response.status === 404) return null;
+      if (response.ok && response.headers.get("content-type")?.includes("application/json")) {
+        const data = await readJson(response);
+        if (Array.isArray(data.history) && Number.isInteger(data.revision) && data.state) return data;
+      }
+      // Render can return a temporary HTML loading page with a successful status.
+      if (!response.ok && response.status < 500 && ![408, 429].includes(response.status)) {
+        throw new Error("Session unavailable");
+      }
+    } catch (error) {
+      if (signal.aborted || !(error instanceof TypeError || error.name === "TimeoutError")) throw error;
+    }
+    if (!delay) break;
+    onRetry();
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, delay);
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        resolve();
+      }, { once: true });
+    });
+    signal.throwIfAborted();
+  }
+  throw new Error("Connection unavailable");
+}
+
 async function readJson(response) {
   const fallback = "We couldn’t process that request. Please try again.";
   if (!response.headers.get("content-type")?.includes("application/json")) throw new Error(fallback);
@@ -71,6 +108,8 @@ function App() {
   const [pending, setPending] = useState(null);
   const [sanctionUrl, setSanctionUrl] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [connecting, setConnecting] = useState("Connecting to your chat…");
+  const [retry, setRetry] = useState(0);
   const [theme, setTheme] = useState(() => {
     return localStorage.getItem("lendbot-theme") || "light";
   });
@@ -104,38 +143,48 @@ function App() {
     const savedId = sessionStorage.getItem("lendbot-session");
     const savedEndpoint = sessionStorage.getItem("lendbot-endpoint");
     const controller = new AbortController();
+    const { signal } = controller;
+    setAccessError("");
+    setIsLoading(true);
+    setConnecting("Connecting to your chat…");
+    const reconnect = () => setConnecting("The lending service is starting up. Reconnecting automatically…");
     async function load() {
-      const options = { signal: controller.signal, credentials: "include" };
+      // React may discard the initial effect before the first request in development.
+      await Promise.resolve();
+      if (signal.aborted) return;
       const endpoint = defaultApi;
       // Existing hosted chats may still have an owner cookie on the original API host.
       if (useProxy && savedId === sessionId && savedEndpoint !== "proxy") {
-        const original = await fetchWithTimeout(hostedApi + "/api/chat/" + sessionId, options);
-        if (original.ok) {
-          const data = await readJson(original);
-          if (data.revision > 0 && !controller.signal.aborted) {
-            setApiUrl(hostedApi);
-            sessionStorage.setItem("lendbot-endpoint", "direct");
-            restore(data);
-            return;
-          }
-        } else if (original.status !== 404) throw new Error("Could not restore this chat. Refresh to retry.");
+        const original = await loadSession(hostedApi + "/api/chat/" + sessionId, signal, reconnect);
+        if (signal.aborted) return;
+        if (original?.revision > 0) {
+          setApiUrl(hostedApi);
+          sessionStorage.setItem("lendbot-endpoint", "direct");
+          restore(original);
+          return;
+        }
       }
-      const response = await fetchWithTimeout(endpoint + "/api/chat/" + sessionId, options);
-      if (!response.ok) throw new Error(response.status === 404 ? unavailable : "Could not restore this chat. Refresh to retry.");
-      const data = await readJson(response);
-      if (controller.signal.aborted) return;
+      const data = await loadSession(endpoint + "/api/chat/" + sessionId, signal, reconnect);
+      if (signal.aborted) return;
+      if (!data) {
+        setAccessError(unavailable);
+        return;
+      }
       sessionStorage.setItem("lendbot-session", sessionId);
       sessionStorage.setItem("lendbot-endpoint", useProxy ? "proxy" : "direct");
       setApiUrl(endpoint);
       restore(data);
     }
-    load().catch((error) => {
-      if (!controller.signal.aborted) setAccessError(error.message || "Could not restore this chat. Refresh to retry.");
+    load().catch(() => {
+      if (!signal.aborted) setAccessError("We couldn’t connect to your chat. Try reconnecting.");
     }).finally(() => {
-      if (!controller.signal.aborted) setIsLoading(false);
+      if (!signal.aborted) {
+        setConnecting("");
+        setIsLoading(false);
+      }
     });
     return () => controller.abort();
-  }, [sessionId, restore]);
+  }, [sessionId, restore, retry]);
 
   async function uploadSlip(file) {
     if (!file || !pending || isLoading) return;
@@ -198,11 +247,8 @@ function App() {
           session_id: sessionId,
           revision: revision.current,
           message,
-          campaign: ["education", "travel"].includes(
-            new URLSearchParams(location.search).get("campaign"),
-          )
-            ? new URLSearchParams(location.search).get("campaign")
-            : null,
+          campaign,
+          channel,
         }),
       });
 
@@ -277,6 +323,8 @@ function App() {
   const dialogueActions = view.ui?.actions ?? view.options.map(label => ({ kind: "message", label, message: label }));
   const unmatchedChoices = activeQuoteIndex === -1 ? repaymentChoices?.months || [] : [];
   const inputKind = customInput || view.ui?.input;
+  const topic = view.campaign || (messages.length ? null : campaign);
+  const source = view.channel || (messages.length ? null : channel);
 
   return (
     <>
@@ -330,7 +378,7 @@ function App() {
                 <h2>{view.approved ? "Application approved" : "Loan consultation"}</h2>
               </div>
               <span className={"status " + (view.approved ? "approved" : "")}>
-                {accessError ? "Chat unavailable" : !messages.length ? "New application" : view.status}
+                {accessError ? "Chat unavailable" : connecting ? "Connecting" : !messages.length ? "New application" : view.status}
               </span>
             </div>
             <div
@@ -342,13 +390,17 @@ function App() {
             >
               <div className="intro">
                 <span className="small-label">LENDING ASSISTANT</span>
-                <h3>How can I help you today?</h3>
+                <h3>{topic === "education" ? "Planning for course fees?"
+                  : topic === "travel" ? "Planning a trip?" : "How can I help you today?"}</h3>
                 <p>
                   Tell me how much you’d like to borrow, or ask what you could afford.
                   You can compare repayments before you apply.
                 </p>
               </div>
               {accessError && <p role="alert">{accessError}</p>}
+              {accessError && accessError !== unavailable && (
+                <button className="outline" onClick={() => setRetry(n => n + 1)}>Reconnect</button>
+              )}
               {!accessError && !messages.length && (
                 <div className="starters">
                   {[
@@ -431,7 +483,7 @@ function App() {
               )}
               {isLoading && (
                 <p className="working" role="status">
-                  Please wait…
+                  {connecting || (pending ? "Checking your salary slip…" : "Preparing your reply…")}
                 </p>
               )}
               {pending && (
@@ -460,9 +512,6 @@ function App() {
                 <section className="action-card approval">
                   <span className="small-label">APPROVED</span>
                   <h3>Your sanction letter is ready</h3>
-                  {view.amount != null && view.emi != null && (
-                    <p>Demo personal loan · {inr(view.amount)} · {inr(view.emi)} monthly EMI · {view.tenure} months at {view.rate}% p.a.</p>
-                  )}
                   <a
                     href={apiUrl + sanctionUrl}
                     target="_blank"
@@ -470,8 +519,7 @@ function App() {
                   >
                     Download Letter
                   </a>
-                  <p>Review the letter and approved terms. Sanction does not mean funds have been disbursed.</p>
-                  <p>Is there anything else you’d like to know about your approved loan?</p>
+                  <p>Review the terms in your demo letter. No funds will be disbursed.</p>
                 </section>
               )}
               <div ref={messagesEndRef} />
@@ -495,7 +543,7 @@ function App() {
               </button>
             </form>
           </section>
-          <ApplicationPanel view={view} />
+          <ApplicationPanel view={view} topic={topic} source={source} />
         </div>
         <footer>
           <span>LendBot AI</span>
