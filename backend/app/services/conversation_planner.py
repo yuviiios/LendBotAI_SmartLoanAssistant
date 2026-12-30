@@ -53,7 +53,7 @@ def product_question(words):
         return "prepayment"
     if re.search(r"\b(?:interest rate|rate of interest|annual rate|roi)\b", words, re.I):
         return "rate"
-    if re.search(r"\b(?:what (?:is|does) (?:an? )?emi|what does emi mean)\b", words, re.I):
+    if re.search(r"\b(?:what (?:is|does) (?:an? )?emi|what does emi mean|my (?:monthly )?emi)\b", words, re.I):
         return "emi"
     return None
 

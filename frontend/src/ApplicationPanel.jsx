@@ -49,7 +49,8 @@ function AgentTrace({ view, source, topic }) {
       <ol>
         <li>Master Agent opened the conversation with Sales.</li>
         {steps.map((step, index) => {
-          const check = step === "CREDIT" ? view.checks[creditIndex++] : null;
+          const event = view.events?.length === steps.length ? view.events[index] : null;
+          const check = event ? event.check : step === "CREDIT" ? view.checks[creditIndex++] : null;
           const failedKyc = step === "KYC" && view.declined && index === steps.length - 1;
           return (
             <li key={index}>

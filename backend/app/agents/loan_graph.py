@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from operator import add
 from typing import Annotated, Literal, TypedDict
 
@@ -23,6 +24,10 @@ def validate_transition(source: str, target: str) -> None:
         raise ValueError(f"Invalid loan workflow transition: {source} -> {target}")
 
 
+def worker_event(step, status, **details):
+    return dict(step=step, status=status, timestamp=datetime.now(timezone.utc).isoformat(), **details)
+
+
 class LoanState(TypedDict, total=False):
     application_id: str
     phone: str
@@ -38,16 +43,19 @@ class LoanState(TypedDict, total=False):
     counter_offer: dict
     trace: Annotated[list[str], add]
     checks: Annotated[list[dict], add]
+    events: Annotated[list[dict], add]
 
 
 def compile_workflow(master):
     def sales(s):
-        return {"trace": ["SALES"], "stage": "SALES", "result": master.consult_sales(
-            s["loan_amount"], s["tenure_months"], s["monthly_income"])}
+        result = master.consult_sales(s["loan_amount"], s["tenure_months"], s["monthly_income"])
+        return {"trace": ["SALES"], "stage": "SALES", "result": result,
+                "events": [worker_event("SALES", result.get("status"))]}
 
     async def kyc(s):
         result = await master.consult_kyc(s["pan"], s.get("phone", ""), s.get("address", ""))
-        return {"trace": ["KYC"], "stage": "KYC", "result": result}
+        return {"trace": ["KYC"], "stage": "KYC", "result": result,
+                "events": [worker_event("KYC", result["status"])]}
 
     async def credit(s):
         if "previous_credit" in s:
@@ -68,7 +76,7 @@ def compile_workflow(master):
         if "salary_ceiling" in check:
             decision = dict(decision, salary_ceiling=check["salary_ceiling"])
         return {"trace": ["CREDIT"], "stage": "CREDIT", "result": decision,
-                "checks": [check]}
+                "checks": [check], "events": [worker_event("CREDIT", decision["status"], check=check)]}
 
     def sanction(s):
         customer = find_customer(s["pan"])
@@ -80,11 +88,13 @@ def compile_workflow(master):
                 "The monthly EMI meets or exceeds your stated monthly income. "
                 "Consider a smaller amount or a longer term before borrowing."
             )
-        return {"trace": ["SANCTION"], "stage": "SANCTION", "result": result}
+        return {"trace": ["SANCTION"], "stage": "SANCTION", "result": result,
+                "events": [worker_event("SANCTION", result["status"])]}
 
     def revise(s):
         offer = master.sales_agent.counter_offer(s["result"], master.credit_agent.calculate_emi)
-        return {"trace": ["SALES_REVIEW"], "counter_offer": offer}
+        return {"trace": ["SALES_REVIEW"], "counter_offer": offer,
+                "events": [worker_event("SALES_REVIEW", "OFFERED" if offer else "NO_OFFER")]}
 
     def after_credit(s):
         if s["result"]["status"] in ("AUTO_APPROVE", "CONDITIONAL_APPROVE"):

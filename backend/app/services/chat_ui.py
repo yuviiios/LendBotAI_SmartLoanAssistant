@@ -16,7 +16,10 @@ def chat_ui(state):
             amount = state.get("comparison_amount") or state.get("loan_amount")
             if amount:
                 choices = {"amount": amount, "months": state["comparison_months"]}
-        if pending == "clarify_amount":
+        if state.get("budget_conflict"):
+            message("Keep this EMI above budget")
+            message("Change loan amount", "Loan amount")
+        elif pending == "clarify_amount":
             message("Loan amount")
             message("Monthly income")
             message("EMI budget")

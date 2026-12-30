@@ -1,5 +1,6 @@
 from app.nlp.applicant_slots import LABEL
 from app.services.reply_facts import reply_facts
+from app.services.llm_service import turn_deadline
 from app.services.access import principal
 from app.services.privacy import indian_currency_text, redact, safe_history, public_state, application_progress
 from time import perf_counter
@@ -70,6 +71,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
     started = perf_counter()
     sessions = get_session_store()
     owner = None
+    deadline_token = turn_deadline.set(started + 24)
     try:
         row, owner = sessions.begin(req.session_id, req.revision)
         with sessions.keep_alive(req.session_id, owner):
@@ -133,7 +135,8 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             # approved wording and next step. Let Gemini plan the conversation,
             # but never ask it to compose a second answer around those blocks.
             if (result.pop("structured_reply", False) or cards or decision or fields
-                    or draft.get("stage") != "CONSULTATION"):
+                    or draft.get("stage") != "CONSULTATION"
+                    or draft.get("dialogue", {}).get("last_plan", {}).get("source") == "gemini"):
                 draft["llm_status"] = "structured_summary"
             else:
                 facts = reply_facts(draft, decision, cards, fields, result["reply"])
@@ -163,6 +166,10 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
             sessions.finish(req.session_id, owner, state=result["state"], history=history[-50:], revision=revision)
         owner = None
         logger.info("chat_turn", stage=state.get("stage", "COLLECT_PAN"), campaign=state.get("campaign"),
+                    channel=state.get("channel"), first_turn=revision == 1, quote_shown=bool(cards),
+                    tenure_changed=before_terms[1] != draft.get("tenure_months"),
+                    application_submitted=bool(draft.get("application_id") and draft["application_id"] != previous_application_id),
+                    decision_status=(decision.get("result") or {}).get("status"),
                     elapsed_ms=round((perf_counter() - started) * 1000), revision=revision)
         return dict(result, state=public_state(result["state"]),
                     llm={"provider": "google_gemini",
@@ -178,6 +185,7 @@ def chat(req: ChatRequest, x_demo_key: str = Header(default="")):
         logger.logger.exception("Chat turn failed")
         raise HTTPException(500, "We couldn’t process that message. Please try again.")
     finally:
+        turn_deadline.reset(deadline_token)
         if owner:
             try:
                 sessions.finish(req.session_id, owner)

@@ -39,6 +39,7 @@ export function applicationView(state = {}, decision = {}, previous = {}, progre
     campaign: state.campaign,
     channel: state.channel,
     checks: [...(state.previous_checks || []), ...(decision?.checks || [])],
+    events: [...(state.previous_events || []), ...(decision?.events || [])],
     reason: result.reason,
 
     options: state.quick_replies || [],

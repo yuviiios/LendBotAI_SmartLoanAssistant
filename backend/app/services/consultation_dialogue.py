@@ -40,6 +40,45 @@ class ConsultationDialogue:
         state["estimated_emi"] = self.master_agent.credit_agent.calculate_emi(amount, rate, months)
         state["annual_rate"] = rate
 
+    def check_budget(self, state, *, keep=False):
+        """Require a deliberate choice when an EMI exceeds the customer's own target."""
+        target = state.get("target_emi")
+        if not target or not state.get("loan_amount") or not state.get("tenure_months"):
+            state.pop("budget_conflict", None)
+            state.pop("budget_override", None)
+            return None
+        self._update_estimate(state)
+        emi = state["estimated_emi"]
+        selection = [state["loan_amount"], state["tenure_months"], state["annual_rate"], target]
+        if emi <= target or keep or state.get("budget_override") == selection:
+            state.pop("budget_conflict", None)
+            if emi > target:
+                state["budget_override"] = selection
+            else:
+                state.pop("budget_override", None)
+            return None
+        state.pop("budget_override", None)
+        state["budget_conflict"] = True
+        state["stage"] = "CONSULTATION"
+        memory = DialogueMemory(state)
+        memory.clear_confirmation()
+        memory.ask(None)
+        amount = state["loan_amount"]
+        rules = self.master_agent.sales_agent.supported_products["personal_loan"]
+        plan = recommend_terms(amount=amount, rules=rules, calculate_emi=self.master_agent.credit_agent.calculate_emi,
+                               target_emi=target, income=state.get("monthly_income"),
+                               existing_obligations=state.get("existing_obligations", 0))
+        choices = plan.months if plan.shortest_affordable is not None else ()
+        memory.clear_quotes()
+        if choices:
+            memory.remember_quotes(amount, choices)
+        advice = (f"Your {state['tenure_months']}-month EMI of ₹{emi:,.2f} exceeds your ₹{target:,.2f} budget. "
+                  + (f"Choose a term from {choices[0]} months onward to stay within budget. " if choices
+                     else "Even the longest term exceeds your budget. Try a smaller amount. ")
+                  + "To proceed with the current terms, select ‘Keep this EMI above budget’.")
+        return {"reply": advice, "state": state, "structured_reply": True,
+                "repayment_cards": [self.repayment_card(amount, n) for n in choices]}
+
     def _fees(self, amount):
         rules = self.master_agent.sales_agent.supported_products["personal_loan"]
         return (f"Estimated processing fee {rules['processing_fee']} "
@@ -89,7 +128,10 @@ class ConsultationDialogue:
             ceiling = recommendation.budget
             already_shown = (state.get("comparison_amount") == amount and
                              state.get("comparison_months") == list(recommendation.months))
-            memory.remember_quotes(amount, recommendation.months)
+            if shortest is None:
+                memory.clear_quotes()
+            else:
+                memory.remember_quotes(amount, recommendation.months)
             if state.get("target_emi") is not None and state.get("monthly_income") is not None:
                 basis = "the lower of your EMI budget and half your stated income after existing obligations"
             else:
@@ -101,7 +143,7 @@ class ConsultationDialogue:
                 advice = f"A term of {shortest} months is the shortest available within {basis} of ₹{ceiling:,.2f}."
                 question = ("Would you prefer that term or a lower monthly payment?"
                             if shortest < rules["max_tenure"] else "Would you like to use this term?")
-            cards = [] if already_shown else [self.repayment_card(amount, n) for n in recommendation.months]
+            cards = [] if already_shown or shortest is None else [self.repayment_card(amount, n) for n in recommendation.months]
             if cards and "loan_amount" in updates:
                 advice += " " + self._fees(amount)
             return dict(respond(f"{advice} {question}"), structured_reply=True, repayment_cards=cards)
@@ -119,12 +161,14 @@ class ConsultationDialogue:
                             structured_reply=True)
         if not updates and not applying and budget is None and obligations is None and (months or state.get("comparison_months")):
             return respond("Your repayment options are saved. You can select a term, ask a question or compare different terms.")
+        if not months and recommendation.budget is not None and recommendation.shortest_affordable is None:
+            memory.clear_quotes()
+            return dict(respond(f"Even the longest term exceeds your estimated monthly budget of ₹{recommendation.budget:,.2f}. "
+                                "Would you like to compare a smaller amount?"), structured_reply=True)
         memory.remember_quotes(amount, choices)
         pitch = self.master_agent.sales_agent.comparison_intro(state.get("purpose") or state.get("sales_focus"))
         guidance = ("Compare each estimated EMI against your stated income. " if state.get("monthly_income")
                     else "Compare the estimated EMI for each repayment term. ")
-        if not months and recommendation.budget is not None and recommendation.shortest_affordable is None:
-            guidance += f"Even the longest term exceeds your estimated monthly budget of ₹{recommendation.budget:,.2f}. "
         cards = [self.repayment_card(amount, n) for n in choices]
         return dict(respond(pitch + guidance + self._fees(amount) +
                             " Which option would you like to use?"),

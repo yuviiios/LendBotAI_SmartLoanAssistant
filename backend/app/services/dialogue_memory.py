@@ -62,6 +62,8 @@ class DialogueMemory:
     def terms_signature(self):
         # KYC contact details may be collected after confirming the displayed loan terms.
         keys = (*FINANCIAL_FIELDS, "pan", "purpose", "annual_rate")
+        if self.state.get("target_emi") is not None:
+            keys += ("target_emi", "budget_override")
         payload = {key: self.state.get(key) for key in keys}
         return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 

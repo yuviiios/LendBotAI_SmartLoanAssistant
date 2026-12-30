@@ -366,3 +366,35 @@ test("rate and budget answers show a single set of affordable quotes", async ({p
   await page.locator(".agent-trace summary").click();
   await expect(page.locator(".agent-trace")).toContainText("Digital ad · education");
 });
+
+test("recovers a committed reply when the POST response is lost", async ({page}) => {
+  await page.goto("/");
+  await page.route("**/api/chat", async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    await route.abort();
+  });
+  await say(page, "I need 1 lakh for education", "Monthly EMI");
+  await expect(page.getByRole("textbox", {name: "Your message"})).toHaveValue("");
+  await expect(page.locator(".message.user")).toHaveCount(1);
+});
+
+test("a lower budget blocks the old EMI after refresh until the customer chooses", async ({page}) => {
+  await page.goto("/");
+  await say(page, "I need 1 lakh for education", "Monthly EMI");
+  await say(page, "24 months", "4,801.29");
+  await say(page, "Can I keep the EMI under 3000?", "exceeds");
+  await page.reload();
+  await expect(page.getByRole("button", {name: "Start application"})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "Keep this EMI above budget"})).toBeVisible();
+  await say(page, "apply", "exceeds");
+  await page.getByRole("button", {name: "43 months", exact: true}).click();
+  await expect(page.locator(".message.bot").last()).toContainText("selected 43 months");
+  await say(page, "What is the interest rate?", "14% p.a.");
+  await say(page, "yes", "income");
+  await say(page, "Monthly income 60000 and PAN ABCDE1234F", "Application Summary");
+  const review = page.getByRole("region", {name: "Application review"});
+  await expect(review).toContainText("₹3,000");
+  await expect(review).toContainText("43 months");
+  await expect(review).not.toContainText("4,801.29");
+});

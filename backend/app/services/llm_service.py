@@ -1,6 +1,7 @@
 import os
 import json
 import re
+from contextvars import ContextVar
 from importlib.metadata import version
 from time import perf_counter
 from typing import TypeVar
@@ -13,6 +14,20 @@ from app.core.logger import StructuredLogger
 
 logger = StructuredLogger("LLMService")
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
+
+
+turn_deadline = ContextVar("turn_deadline", default=None)
+
+
+def model_request(client, *, model, contents, config):
+    deadline = turn_deadline.get()
+    if deadline is not None:
+        remaining_ms = int((deadline - perf_counter()) * 1000)
+        if remaining_ms < 500:
+            raise TimeoutError("Conversation model time budget exhausted")
+        config = config.model_copy(update={"http_options": types.HttpOptions(
+            timeout=min(15000, remaining_ms), retry_options=types.HttpRetryOptions(attempts=1))})
+    return client.models.generate_content(model=model, contents=contents, config=config)
 
 
 class NaturalReply(BaseModel):
@@ -68,6 +83,16 @@ def validate_natural_reply(reply, facts):
             return None
     if "ACTION" in tokens and not reply.endswith("[[ACTION]]"):
         return None
+    if tokens and set(tokens) <= {"ACTION", "GUIDANCE"}:
+        # The model may acknowledge a customer, but only the server supplies
+        # the content of a financial statement or a next step.
+        preface = re.sub(r"\[\[[A-Z_]+\]\]", "", reply).strip()
+        if preface and preface not in {
+            "Welcome.", "Welcome!", "I’m glad you reached out.", "I understand.",
+            "Thanks for sharing.", "Congratulations on the upcoming wedding!",
+            "I can help you compare repayments.", "Let's look at your options.",
+        }:
+            return None
     if not required.issubset(tokens) or set(tokens) - replacements.keys() or len(tokens) != len(set(tokens)):
         return None
     prose = re.sub(r"\[\[[A-Z_]+\]\]", "", reply)
@@ -137,7 +162,7 @@ class LLMService:
             raise RuntimeError("Conversation model unavailable")
         started = perf_counter()
         try:
-            response = self.client.models.generate_content(
+            response = model_request(self.client,
                 model=self.model,
                 contents=user_message,
                 config=types.GenerateContentConfig(
@@ -181,7 +206,7 @@ class LLMService:
             raise RuntimeError("Conversation model unavailable")
         started = perf_counter()
         tool_name = "plan_lending_turn"
-        response = self.client.models.generate_content(
+        response = model_request(self.client,
             model=self.model,
             contents=user_message,
             config=types.GenerateContentConfig(
@@ -244,7 +269,7 @@ class LLMService:
             )
             response_model = self.model
             try:
-                response = self.client.models.generate_content(
+                response = model_request(self.client,
                     model=response_model, contents=contents, config=config)
             except errors.APIError as primary_error:
                 if (getattr(primary_error, "code", None) != 503
@@ -253,7 +278,7 @@ class LLMService:
                 logger.info("llm_retry", workflow="natural_reply", reason="provider_overloaded",
                             primary_model=self.model, fallback_model=self.fallback_model)
                 response_model = self.fallback_model
-                response = self.client.models.generate_content(
+                response = model_request(self.client,
                     model=response_model, contents=contents, config=config)
             reply = NaturalReply.model_validate_json(response.text or "").reply.strip()
             greeting = r"(?:hi|hey|hello|namaste|good (?:morning|afternoon|evening))"
