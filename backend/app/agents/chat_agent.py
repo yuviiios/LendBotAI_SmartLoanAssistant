@@ -106,6 +106,11 @@ class ChatAgent:
         if topic == "rate" and re.search(r"\b(?:lower|reduce|discount|negotiate|better|cheaper|less)\b", message, re.I):
             return self.master_agent.sales_agent.discuss_rate(state.get("loan_amount") if state else None,
                                                               self.master_agent.credit_agent.calculate_emi)
+        if state and state.get("loan_amount") and state.get("tenure_months"):
+            card = self.consultation.repayment_card(state["loan_amount"], state["tenure_months"])
+            answers["emi"] = f"Your monthly EMI is ₹{card['emi']:,.2f} over {card['months']} months."
+        if topic == "fees" and re.search(r"\b(?:interest rate|annual rate|rate of interest|roi)\b", message, re.I):
+            return f"{answers['rate']} {answers['fees']}"
         if topic in answers:
             return answers[topic]
         for topic, pattern in {"rate": "interest|rate", "fees": "fee|charge",
@@ -209,6 +214,17 @@ class ChatAgent:
         if stage == "REJECTED_LOW_SCORE" and state.get("decision"):
             state["stage"] = stage = "DONE"
         topic = product_question(message.lower())
+        if stage in ("AWAITING_SALARY_SLIP", "DONE") and state.get("decision"):
+            result = state["decision"]["result"]
+            if re.search(r"\b(?:my (?:monthly )?emi|monthly (?:instalment|payment)|pay (?:each month|monthly|per month))\b", message, re.I):
+                emi = result.get("approved_emi", result.get("emi"))
+                if emi is not None:
+                    reply = f"Your monthly EMI is ₹{emi:,.2f}."
+                    if stage == "AWAITING_SALARY_SLIP":
+                        reply += " Please upload the sample salary slip to continue."
+                    return {"reply": reply, "state": state, "decision": state["decision"]}
+            if topic and stage == "DONE":
+                return {"reply": self._answer_question(message, history, topic, state), "state": state}
         if topic and stage in ("COLLECT_PHONE", "COLLECT_ADDRESS", "AWAITING_SALARY_SLIP"):
             reply = self._answer_question(message, history, topic, state)
             if stage == "AWAITING_SALARY_SLIP":
@@ -266,6 +282,9 @@ class ChatAgent:
             return await self._draft(message, state, intent, history, plan)
 
         if stage == "AWAITING_SALARY_SLIP":
+            if re.match(r"^(?:change|edit|update|revise)\b", message.strip(), re.I):
+                return {"reply": "Your application is waiting for a salary slip. To change the terms, say ‘cancel’ and start a new application.",
+                        "state": state, "decision": state["decision"]}
             if not state.get("decision"):
                 return {"reply": "The saved decision is unavailable. Please retry.", "state": state}
             decision = state["decision"]
@@ -319,7 +338,8 @@ class ChatAgent:
                          "slip won’t change the score check. I can still explain the requirement or help compare "
                          "repayments for another plan.")
             elif result.get("status") == "SANCTIONED":
-                reply = "Your sanction letter and confirmed repayment terms are available below."
+                reply = ("Select New Chat to explore a new loan." if re.search(r"\b(?:new|another) loan\b", words)
+                         else "Your sanction letter and confirmed repayment terms are available below.")
             else:
                 reply = result.get("reason", "This application is closed.") + " You can start a new chat to explore different terms."
             return {"reply": reply, "state": state, "decision": decision}
@@ -378,6 +398,20 @@ class ChatAgent:
             state.update(stage="DONE", offer_declined=True)
             return {"reply": "Understood. I’ll leave the original application closed.", "state": state}
         terms = self.entity_extractor.extract(message)
+        if topic := product_question(words):
+            reply = self._answer_question(message, history, topic, offer)
+            return {"reply": reply + " Would you like to review the revised terms?", "state": state, "decision": decision}
+        if ("?" in words or words.startswith(("what if", "how much", "can i"))) and (terms.amount or terms.tenure_months):
+            principal = terms.amount or amount
+            duration = terms.tenure_months or months
+            check = self.master_agent.validate_loan_params(principal, duration)
+            if check["status"] != "VALID":
+                reply = " ".join(check["reasons"])
+            elif principal > offer["loan_amount"]:
+                reply = f"The maximum revised amount is ₹{offer['loan_amount']:,.0f}."
+            else:
+                reply = self.consultation._quote(principal, duration) + " Your current offer is unchanged."
+            return {"reply": reply, "state": state, "decision": decision}
         requested = terms.amount is not None and not ("?" in words or words.startswith(("what", "how", "why", "can")))
         if requested or words in ("yes", "accept", "accept offer", "review revised terms", "use pre-approved limit"):
             if requested:
@@ -397,6 +431,9 @@ class ChatAgent:
                 amount = min(limit, amount)
                 if self.master_agent.validate_loan_params(amount, months)["status"] != "VALID":
                     return {"reply": "That amount is outside the available product range.", "state": state}
+            if decision.get("events") and len(state.get("previous_events", [])) == len(state.get("previous_trace", [])):
+                state["previous_events"] = [*state.get("previous_events", []), *decision["events"],
+                                            {"step": "REVISED_TERMS", "status": "REOPENED"}]
             state["previous_trace"] = [*state.get("previous_trace", []), *decision.get("trace", []), "REVISED_TERMS"]
             state["previous_checks"] = [*state.get("previous_checks", []), *decision.get("checks", [])]
             for key in ("decision", "application_id", "human_confirmed", "submission_key", "offer_declined"):
@@ -436,6 +473,8 @@ class ChatAgent:
         return self._show_review_summary(state, [])["reply"]
 
     def _show_review_summary(self, state, history):
+        if conflict := self.consultation.check_budget(state):
+            return conflict
         self.consultation._update_estimate(state)
         amount, months = state["loan_amount"], state["tenure_months"]
         pan = state["pan"]
@@ -445,6 +484,7 @@ class ChatAgent:
         customer = customers_by_pan().get(pan)
         state["application_review"] = {
             "amount": amount, "months": months, "emi": emi, "rate": state["annual_rate"],
+            "target_emi": state.get("target_emi"),
             "income": state["monthly_income"], "emi_ratio": emi / state["monthly_income"],
             "total": total, "interest": round(total - amount, 2),
             "fee_min": round(amount * rules["fee_min_pct"] / 100, 2),
@@ -458,6 +498,8 @@ class ChatAgent:
         return {"reply": (
             f"Application Summary — Please Review\nPAN: {pan[:2]}*******{pan[-1]}\n"
             f"Monthly income: ₹{state['monthly_income']:,.0f}\nLoan amount: ₹{amount:,.0f}\n"
+            + (f"EMI budget: ₹{state['target_emi']:,.2f}\n" if state.get("target_emi") else "")
+            + ("You chose to keep an EMI above your budget.\n" if state.get("budget_override") else "")
             + (f"Name: {state['name']}\n" if state.get("name") else "")
             + (f"Phone ending: {state['phone'][-4:]}\n" if state.get("phone") else "")
             + (f"Address: {state['address']}\n" if state.get("address") else "")
@@ -481,6 +523,10 @@ class ChatAgent:
             collected = await self._draft_turn(split[0], state, statement_intent, history)
             if state.get("stage") in {step for step, _ in DRAFT_FIELDS.values()} | {"CONSULTATION", "HUMAN_REVIEW"}:
                 answer = await self._draft_turn(split[1], state, Intent.ASK_QUESTION, history)
+                if answer.get("repayment_cards"):
+                    return answer
+                if answer["reply"] in collected["reply"]:
+                    return collected
                 return dict(answer, reply=answer["reply"] + "\n\n" + collected["reply"],
                             repayment_cards=answer.get("repayment_cards") or collected.get("repayment_cards", []),
                             structured_reply=True)
@@ -494,8 +540,6 @@ class ChatAgent:
         stage = state["stage"]
         memory = DialogueMemory(state)
         pending_action = memory.pending
-        if pending_action == "application":
-            memory.ask(None)
         pending = state.get("editing")
         context = DRAFT_FIELDS[pending][0] if pending in DRAFT_FIELDS else stage
         words = message.strip().lower().rstrip(".!")
@@ -648,12 +692,18 @@ class ChatAgent:
         if plan and not (updates or applying or pending or field or wants_help or budget):
             if plan.intent == "greeting":
                 intent = Intent.GREETING
-            elif plan.intent == "question" and topic:
-                return dict(respond(self._answer_question(message, history, topic, state)), structured_reply=True)
-        if topic and not updates and budget is None and obligations is None and not hypothetical:
-            return dict(respond(self._answer_question(message, history, topic, state)), structured_reply=True)
+        if topic and not (updates.keys() - {"purpose"}) and budget is None and obligations is None and not hypothetical:
+            answer = self._answer_question(message, history, topic, state)
+            if pending_action == "application":
+                answer += " Would you like to apply with the selected terms?"
+            return dict(respond(answer), structured_reply=True)
+        if pending_action == "application" and not applying:
+            memory.ask(None)
+        if stage == "CONSULTATION" and not hypothetical and not comparison_tenures and budget is not None:
+            question = False
+            wants_help = not e.tenure_months
         if (stage == "CONSULTATION" and not hypothetical and not comparison_tenures
-                and not e.tenure_months and not topic and (budget is not None or obligations is not None)):
+                and not e.tenure_months and not topic and obligations is not None):
             question = False
             wants_help = True
         if (question and not (wants_help and not hypothetical and not comparison_tenures
@@ -751,6 +801,8 @@ class ChatAgent:
         if pending == "pan" and not e.pan:
             return respond("Please enter your PAN with five letters, four digits and one letter.")
         if stage == "HUMAN_REVIEW" and not pending and CONFIRM.fullmatch(words):
+            if conflict := self.consultation.check_budget(state):
+                return conflict
             if not memory.confirm_review():
                 return self._show_review_summary(state, history)
             state["stage"] = "COLLECT_PHONE"
@@ -832,6 +884,14 @@ class ChatAgent:
             state.update(updates)
             state.pop("editing", None)
             memory.clear_confirmation()
+        keep = words == "keep this emi above budget" and state.get("budget_conflict") and not updates
+        if conflict := self.consultation.check_budget(state, keep=keep):
+            return conflict
+        if keep:
+            memory.clear_quotes()
+            memory.ask("application")
+            return dict(respond(f"Keeping {state['tenure_months']} months at ₹{state['estimated_emi']:,.2f} per month, "
+                                "above your budget. Would you like to apply?"), structured_reply=True)
         if financial_change or applying or selected_existing_quote:
             memory.clear_quotes()
             if memory.pending == "clarify_amount":
@@ -860,7 +920,9 @@ class ChatAgent:
                     cards = [self.consultation.repayment_card(amount, n) for n in recommendation.months]
                     memory.remember_quotes(amount, recommendation.months)
                     if recommendation.budget is not None and recommendation.shortest_affordable is None:
-                        prompt = "Even the longest available term exceeds your estimated repayment budget. " + prompt
+                        memory.clear_quotes()
+                        cards = []
+                        prompt = "Even the longest term exceeds your budget. Try a smaller amount or enter a tenure to review the cost."
                     else:
                         prompt = "\n".join(self.consultation._describe_quote(card, state.get("monthly_income")) for card in cards) + "\n" + prompt
                 fields = [key]

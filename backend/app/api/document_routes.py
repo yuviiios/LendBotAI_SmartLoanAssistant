@@ -106,5 +106,6 @@ def download_letter(application_id: UUID):
     data = read_letter(str(application_id))
     if data is None:
         raise HTTPException(404, "Sanction letter unavailable")
+    logger.info("sanction_letter_download")
     return Response(data, media_type="application/pdf", headers={"Cache-Control": "private, no-store",
         "Content-Disposition": f'attachment; filename="sanction-{application_id}.pdf"'})

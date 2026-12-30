@@ -303,3 +303,75 @@ def test_rate_negotiation_explains_tradeoff_without_changing_draft(turn):
     assert "saves" in reply["reply"]
     assert reply["state"]["tenure_months"] == 24
     assert reply["state"]["loan_amount"] == 100000
+
+
+def test_budget_change_requires_new_selection_or_explicit_override(turn):
+    turn("I need 1 lakh for education")
+    turn("24 months")
+    changed = turn("Can I keep the EMI under 3000?")
+    assert changed["state"]["budget_conflict"]
+    assert [c["months"] for c in changed["repayment_cards"]] == [43, 52, 60]
+    assert turn("apply")["state"]["stage"] == "CONSULTATION"
+    assert turn("yes")["state"]["stage"] == "CONSULTATION"
+    assert turn("Keep this EMI above budget")["state"]["tenure_months"] == 24
+    assert turn("apply")["state"]["stage"] == "COLLECT_INCOME"
+    review = turn("Monthly income 60000 and PAN ABCDE1234F")["state"]["application_review"]
+    assert review["target_emi"] == 3000
+    assert review["emi"] == 4801.29
+
+
+def test_budget_selection_replaces_old_tenure(turn):
+    turn("I need 1 lakh")
+    turn("24 months")
+    turn("Can I keep the EMI under 3000?")
+    chosen = turn("43 months")
+    assert chosen["state"]["estimated_emi"] <= 3000
+    assert turn("apply")["state"]["tenure_months"] == 43
+
+
+def test_no_affordable_terms_are_offered_as_choices(turn):
+    result = turn("I need 2 lakh, I can pay 1000 per month")
+    assert not result["repayment_cards"]
+    assert not result["state"]["ui"]["repayment_choices"]
+    assert turn("60 months")["state"]["budget_conflict"]
+
+
+def test_budget_and_income_in_mixed_turn(turn):
+    turn("I want to pay 5000 per month")
+    reply = turn("I need 2 lakh for education and my salary is 50k, can I pay 5k per month?")
+    assert reply["state"]["target_emi"] == 5000
+    assert reply["repayment_cards"]
+    assert all(c["emi"] <= 5000 for c in reply["repayment_cards"])
+
+
+def test_fee_and_rate_questions_preserve_application_prompt(turn):
+    assert turn("I need 2 lakh and what are the fees?")["reply"].count("processing fee") == 1
+    turn("24 months")
+    reply = turn("What is the interest rate and processing fee?")["reply"]
+    assert "14%" in reply and "processing fee" in reply
+    assert turn("yes")["state"]["stage"] == "COLLECT_INCOME"
+
+
+def test_hold_keeps_state_during_emi_question(turn):
+    for prompt in ["I need 3 lakh", "24 months", "apply", "Monthly income 60000 and PAN ABCDE1234F", "yes", "yes"]:
+        turn(prompt)
+    reply = turn("What is my monthly EMI?")
+    assert "14,403.86" in reply["reply"]
+    assert reply["state"]["stage"] == "AWAITING_SALARY_SLIP"
+
+
+def test_model_cannot_describe_unapproved_payout():
+    from app.services.llm_service import validate_natural_reply
+
+    facts = {"next_required_action": "How much would you like to borrow?"}
+    assert validate_natural_reply("Your loan is ready for payout. [[ACTION]]", facts) is None
+
+
+def test_revised_offer_answers_without_changing_terms(turn):
+    for prompt in ["I need 12 lakh", "36 months", "apply", "Monthly income 60000 and PAN ABCDE1234F", "yes", "yes"]:
+        turn(prompt)
+    assert "4,000.00" in turn("What are the processing fees?")["reply"]
+    result = turn("What if I take 3 lakh for 24 months?")
+    assert "14,403.86" in result["reply"]
+    assert result["state"]["stage"] == "COUNTER_OFFER"
+    assert result["state"]["loan_amount"] == 1200000

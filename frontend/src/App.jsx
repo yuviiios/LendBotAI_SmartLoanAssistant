@@ -25,6 +25,7 @@ const percent = value => value.toLocaleString("en-IN", {style: "percent", maximu
 function ReviewCard({ details: d }) {
   const rows = [
     ["Loan amount", inr(d.amount)], ["Monthly EMI", inr(d.emi)],
+    ["EMI budget", d.target_emi && inr(d.target_emi)],
     ["Tenure", `${d.months} months`], ["Annual rate", `${d.rate}%`],
     ["Stated monthly income", inr(d.income)], ["Income used by EMI", percent(d.emi_ratio)],
     ["Total interest", inr(d.interest)], ["Total instalments", inr(d.total)],
@@ -39,6 +40,9 @@ function ReviewCard({ details: d }) {
       {rows.filter(([, value]) => value).map(([label, value]) =>
         <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
+    {d.target_emi && d.emi > d.target_emi && (
+      <p role="status">This EMI exceeds your budget by {inr(d.emi - d.target_emi)}. You chose to keep these terms.</p>
+    )}
     {d.emi_ratio >= 1 && <p role="status">The EMI {d.emi_ratio > 1 ? "exceeds" : "uses"} your entire stated monthly income. Consider a smaller amount or longer term before confirming.</p>}
     {d.emi_ratio > 0.5 && d.emi_ratio < 1 && <p>The EMI uses more than half your stated income. Check what you can comfortably repay before confirming.</p>}
     <p>Confirm these demo terms or edit your application.</p>
@@ -232,6 +236,7 @@ function App() {
     sending.current = true;
     setCustomInput(null);
 
+    const sentRevision = revision.current;
     const userMessage = { role: "user", text: message };
 
     setMessages(prev => [...prev, userMessage]);
@@ -289,6 +294,24 @@ function App() {
         setSanctionUrl(data.sanction_letter_url);
       }
     } catch (error) {
+      if (error.name === "TimeoutError" || error instanceof TypeError) {
+        try {
+          const response = await fetchWithTimeout(apiUrl + "/api/chat/" + sessionId, {
+            credentials: "include", signal: AbortSignal.timeout(5000),
+          });
+          if (response.ok) {
+            const snapshot = await readJson(response);
+            if (snapshot.revision > sentRevision) {
+              restore(snapshot);
+              const lastUser = snapshot.history.filter(turn => turn.role === "user").at(-1);
+              if (snapshot.revision === sentRevision + 1 && lastUser?.content === message) return;
+              setInput(current => current || message);
+              setMessages(previous => [...previous, { role: "bot", text: "The saved chat changed. Review the latest reply before sending your draft again." }]);
+              return;
+            }
+          }
+        } catch { /* Keep the draft available when the saved chat is unreachable. */ }
+      }
       setInput(current => current || message);
       setMessages(previous => [
         ...previous.filter(turn => turn !== userMessage),

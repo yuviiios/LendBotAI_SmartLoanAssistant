@@ -1,4 +1,14 @@
-> Historical design notes. The current implemented workflow, API, storage model and browser demo are documented in [README.md](README.md).
+# Current lending workflow
+
+The React chat sends a message and its saved revision to FastAPI. The chat controller loads the SQL session, interprets the turn and updates the draft. Sales calculates repayment options. When a selected EMI exceeds the customer's monthly budget, the customer can change terms or explicitly keep that EMI. A new amount, tenure, rate or budget invalidates the earlier exception. Product questions can interrupt the review without submitting it.
+
+After confirmation, the Master Agent runs a LangGraph workflow. Sales checks the terms and Verification matches the synthetic CRM record. Underwriting rejects scores below 700 or amounts above twice the pre-approved limit. It approves amounts within the limit and requests a demo payslip for the intermediate band. That band requires EMI at or below half the verified monthly salary. The sanction worker generates the PDF after approval. A revised offer returns to customer review.
+
+Worker events carry the step and its outcome. Credit events also carry the figures used in that check. SQL stores decisions and documents so the browser can restore a chat after a lost reply. Gemini can help interpret or phrase turns within a shared model time budget. Policy decisions and repayment figures come from the server. See the [current setup and demo](README.md).
+
+---
+
+> Archived design notes follow. They describe earlier implementation stages.
 
 # 🏗️ Complete Architecture Documentation
 

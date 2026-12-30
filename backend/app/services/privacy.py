@@ -49,7 +49,7 @@ def safe_history(history, state):
 def public_state(state):
     view = {key: state[key] for key in ("stage", "editing", "loan_amount", "tenure_months",
             "estimated_emi", "annual_rate", "decision", "comparison_months", "previous_trace",
-            "previous_checks", "campaign", "channel") if key in state}
+            "previous_checks", "campaign", "channel", "target_emi", "budget_conflict", "previous_events") if key in state}
     view["quick_replies"] = []
     if state.get("stage") == "HUMAN_REVIEW" and not state.get("editing") and state.get("application_review"):
         view["application_review"] = state["application_review"]
@@ -59,7 +59,9 @@ def public_state(state):
         tenure = state.get("tenure_months")
         if tenure:
             alternatives = [f"{n} months" for n in state.get("comparison_months", []) if n != tenure]
-            view["quick_replies"] = ["Start application", *alternatives, "Compare options"]
+            view["quick_replies"] = (["Keep this EMI above budget", *alternatives, "Change loan amount"]
+                                     if state.get("budget_conflict") else
+                                     ["Start application", *alternatives, "Compare options"])
         elif state.get("comparison_months"):
             view["quick_replies"] = [f"{n} months" for n in state["comparison_months"]] + ["Help me decide"]
     if state.get("stage") == "COLLECT_TENURE" and state.get("comparison_months"):

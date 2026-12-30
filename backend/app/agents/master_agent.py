@@ -1,4 +1,4 @@
-from app.agents.loan_graph import compile_workflow
+from app.agents.loan_graph import compile_workflow, worker_event
 from app.services.access import principal
 from app.services.applications import open_application, recent_request_key, save_decision
 from app.services.privacy import indian_currency_text
@@ -117,6 +117,10 @@ class MasterAgent:
         decision = {"stage": state["stage"], "result": state["result"], "application_id": row["id"]}
         decision["trace"] = state["trace"]
         decision["checks"] = [*(row["decision"] or {}).get("checks", []), *state.get("checks", [])]
+        previous = row["decision"] or {}
+        if not digest or previous.get("events"):
+            prior_events = [*previous["events"], worker_event("SALARY_VERIFIED", "VERIFIED")] if digest else []
+            decision["events"] = prior_events + state["events"]
         if state.get("counter_offer"):
             decision["counter_offer"] = state["counter_offer"]
         if state["result"].get("status") == "HOLD":

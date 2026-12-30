@@ -7,7 +7,7 @@ from app.nlp.entity_extractor import EntityExtractor
 MONEY = r"(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|lacs?|l|k)?\b"
 BUDGET_PATTERNS = (
     r"(?:emi|monthly payment|monthly instalment|budget)\s*(?:is|under|below|of|around|up to|less than)\s*" + MONEY,
-    r"(?:can pay|comfortable paying|budget)\s*" + MONEY + r"(?:\s*(?:per month|monthly))?",
+    r"(?:can i pay|want to pay|would like to pay|can afford|can pay|comfortable paying|budget)\s*" + MONEY + r"(?:\s*(?:per month|monthly))?",
     r"(?:emi|monthly payment)\s*" + MONEY + r"\s*(?:se kam|tak|maximum)",
 )
 OBLIGATION_PATTERNS = (
